@@ -36,8 +36,25 @@ jobs:
         run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest
       - name: Build release APK
         run: ./gradlew --no-daemon :app:assembleRelease
+      - name: Sign release APK
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIMULSUB_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEYSTORE_BASE64" || { echo "Missing GitHub Actions secret SIMULSUB_KEYSTORE_BASE64"; exit 1; }
+          test -n "$SIGNING_KEYSTORE_PASSWORD" || { echo "Missing GitHub Actions secret SIMULSUB_KEYSTORE_PASSWORD"; exit 1; }
+          KEYSTORE="$RUNNER_TEMP/simulsub-release.jks"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          OUT="app/build/outputs/apk/release/SimulSub-Gemini-signed.apk"
+          test -f "$APK"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+          "$BUILD_TOOLS/zipalign" -f -v 4 "$APK" "$RUNNER_TEMP/aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias simulsub-release --ks-pass env:SIGNING_KEYSTORE_PASSWORD --key-pass env:SIGNING_KEYSTORE_PASSWORD --out "$OUT" "$RUNNER_TEMP/aligned.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SimulSub-Gemini-native-Android
-          path: app/build/outputs/apk/release/app-release.apk
+          path: app/build/outputs/apk/release/SimulSub-Gemini-signed.apk
