@@ -74,6 +74,29 @@ class PipelineTest {
     private fun job(seg: Long, rev: Int, final: Boolean, n: Int) = AsrJob(seg, rev, final, FloatArray(n), monoMs())
 
     @Test
+    fun emitsDetailedTimingAndQueueDiagnosticsWithoutSpeechText() {
+        val events = Collections.synchronizedList(ArrayList<Map<String, Any?>>())
+        val done = CountDownLatch(1)
+        val p = Pipeline(FakeAsr(), FakeMt(5), {
+            if (it.isFinal) done.countDown()
+        }, log = { events.add(it) }, judgeEnds = false)
+        p.start()
+        assertTrue(p.submit(job(77, 1, true, 320)))
+        assertTrue(done.await(3, TimeUnit.SECONDS))
+        p.stop(); p.awaitStopped()
+        val names = events.mapNotNull { it["ev"] as? String }.toSet()
+        for (name in listOf("pipeline_submit", "asr_start", "asr_done", "mt_enqueue",
+            "mt_start", "mt_worker_end", "mt_result", "mt")) assertTrue("missing $name in $names", name in names)
+        val asr = events.single { it["ev"] == "asr_done" }
+        assertTrue((asr["duration_ms"] as Number).toLong() >= 0)
+        assertTrue((asr["result_chars"] as Number).toInt() > 0)
+        val mt = events.single { it["ev"] == "mt_result" }
+        assertTrue((mt["duration_ms"] as Number).toLong() >= 0)
+        assertTrue(events.any { it["ev"] == "mt_start" && it["active_mt_calls"] == 1 })
+        assertTrue(events.none { it.containsKey("text") || it.containsKey("ja") || it.containsKey("zh") })
+    }
+
+    @Test
     fun finalsAreNeverDroppedAndStayInOrder() {
         val out = Collections.synchronizedList(ArrayList<Caption>())
         val done = CountDownLatch(5)
