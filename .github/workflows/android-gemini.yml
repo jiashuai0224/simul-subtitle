@@ -19,10 +19,12 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # GitHub's Ubuntu image already has Android command-line tools. Do not install
+      # the removed legacy "tools" package (setup-android@v3 still requests it).
       - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;34.0.0"
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          sdkmanager "platforms;android-35" "build-tools;34.0.0"
       - name: Download and verify bundled ASR models
         run: |
           chmod +x ./gradlew ./setup.sh
