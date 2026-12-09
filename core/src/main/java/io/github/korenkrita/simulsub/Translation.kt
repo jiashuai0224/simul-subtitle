@@ -542,6 +542,9 @@ class ByokTranslator(
     private val calls = Calls(deadlineMs)
     private val url = service.url
     private val model = service.model
+    private val isGeminiDeveloperApi = runCatching {
+        java.net.URI(url).host.equals("generativelanguage.googleapis.com", ignoreCase = true)
+    }.getOrDefault(false)
     /** masked out of every reply: the key and the extra header values (a header may carry a key too) */
     private val secrets = (listOf(service.key) + service.headers.map { it.second }).filter { it.isNotEmpty() }.distinct()
 
@@ -553,8 +556,8 @@ class ByokTranslator(
             "messages" to listOf(mapOf("role" to "system", "content" to system + (v?.systemNote?.let { "\n\n$it" } ?: "")),
                 mapOf("role" to "user", "content" to user)),
             "temperature" to 0, "max_tokens" to maxTokens, "stream" to true,
-            "stream_options" to mapOf("include_usage" to true),
-        ) + (v?.params ?: emptyMap()))
+        ) + (if (isGeminiDeveloperApi) emptyMap<String, Any>() else
+            mapOf("stream_options" to mapOf("include_usage" to true))) + (v?.params ?: emptyMap()))
         val seen = StringBuilder() // this request's content so far, for the first-text check (one per call: a late reader
         // of an earlier, abandoned call must not touch the next one)
         // the URL was checked by chatUrl; anything OkHttp still refuses is a failed call, never a crash
