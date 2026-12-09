@@ -621,7 +621,12 @@ class ByokTranslator(
      * changes (wrong key, unknown model, rate limit, not reachable).
      */
     fun probe(steps: MutableList<Step>): ThinkingOff? {
-        for (v in THINKING_OFF) {
+        // Gemini 3.x supports reasoning_effort=minimal (not none). Try it first to avoid
+        // several billable 400 responses from provider-specific fields it does not recognize.
+        val gemini = runCatching { java.net.URI(service.url).host.equals("generativelanguage.googleapis.com", true) }.getOrDefault(false)
+        val order = if (gemini) listOf(THINKING_OFF.first { it.name == "minimal" }) +
+            THINKING_OFF.filterNot { it.name == "minimal" } else THINKING_OFF
+        for (v in order) {
             val r = call(byokUser(PROBE_TEXT), v, deadlineMs)
             steps += Step(v, r)
             if (r.error == "cancelled") return null
@@ -705,12 +710,28 @@ class ByokTranslator(
         fun current(stored: String?) = stored?.takeIf { it == NONE_WORKED || variant(it) != null }
 
         /**
-         * The chat completions URL for what the user typed (see [httpUrl]): a path ending in /v1 (or
-         * /v1/chat/completions) is used as is, otherwise /v1 is added.
+         * Chat Completions URL for the typed base URL.
+         *
+         * OpenAI-compatible providers keep the historical /v1/chat/completions behavior.
+         * Google AI Studio's Gemini Developer API uses /v1beta/openai/chat/completions,
+         * so detect its official host and build that path instead.
          */
-        fun chatUrl(input: String): Pair<String?, String?> = httpUrl(input) { p ->
-            val path = p.removeSuffix("/chat/completions")
-            (if (path.endsWith("/v1")) path else "$path/v1") + "/chat/completions"
+        fun chatUrl(input: String): Pair<String?, String?> {
+            val host = runCatching { java.net.URI(input.trim()).host?.lowercase() }.getOrNull()
+            return httpUrl(input) { p ->
+                if (host == "generativelanguage.googleapis.com") {
+                    val path = p.removeSuffix("/chat/completions")
+                    when {
+                        path.endsWith("/v1beta/openai") -> "$path/chat/completions"
+                        path.endsWith("/v1beta") -> "$path/openai/chat/completions"
+                        path.isEmpty() -> "/v1beta/openai/chat/completions"
+                        else -> "$path/v1beta/openai/chat/completions"
+                    }
+                } else {
+                    val path = p.removeSuffix("/chat/completions")
+                    (if (path.endsWith("/v1")) path else "$path/v1") + "/chat/completions"
+                }
+            }
         }
 
         /**
