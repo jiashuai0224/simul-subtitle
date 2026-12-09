@@ -46,7 +46,7 @@ class SessionLogTest {
             "response" to "private provider response",
             "mt_url" to "https://example.com/v1?key=do-not-leak",
             "api_key" to "AIza-this-must-not-appear",
-            "error" to "authorization=BearerSecret https://host.invalid/private"
+            "error" to """authorization=BearerSecret "key":"secret-json-key" AIza123456789012345678901234567890"""
         ))
         assertTrue(log.close())
         val line = log.file.readText()
@@ -55,7 +55,7 @@ class SessionLogTest {
         assertTrue(line.contains("\"http\":200"))
         for (secret in listOf("私の秘密の発言", "这是私人译文", "private prompt", "secret-model",
             "private raw response", "private provider response", "do-not-leak", "AIza-this-must-not-appear",
-            "BearerSecret", "host.invalid")) assertFalse("leaked $secret", line.contains(secret))
+            "BearerSecret", "secret-json-key", "AIza123456789012345678901234567890", "host.invalid")) assertFalse("leaked $secret", line.contains(secret))
     }
 
     @Test
