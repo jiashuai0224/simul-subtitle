@@ -758,6 +758,9 @@ class Pipeline(
             val r = if (translatable) translate(job, j.setup, 1, j.ja, emptyList(), ctx) else null
             if (job.isFinal) rememberFinal(job.segmentId, j.ja) // context for the following segments, also when this one fails
             if (!running) return
+            // A final may have overtaken this draft while its network request was in flight. Do not publish
+            // stale draft text after the completed sentence has already been submitted.
+            if (!job.isFinal && job.segmentId <= lastFinalSeg) continue
             var zh = if (translatable) r?.takeIf { it.usable }?.text else ""
             if (zh == null) {
                 if (!job.isFinal) continue
