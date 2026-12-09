@@ -128,6 +128,8 @@ class CaptionSession(private val host: SessionHost) {
     private val board by lazy { CaptionBoard(prefs.keepSentences, prefs.keepChars) }
     // main thread only
     private val lastUpdateMs = HashMap<Pair<Long, Int>, Long>()
+    /** Visible to the main-thread renderer so actual caption display times join the same session log. */
+    @Volatile private var activeSessionLog: SessionLog? = null
     @Volatile private var backlog = 0
     @Volatile private var overloaded = false
     /** a pipeline worker failed: its error stays on screen */
@@ -229,6 +231,7 @@ class CaptionSession(private val host: SessionHost) {
             val sl = if (!keepLogs) null
                 else SessionLog(SessionLog.dir(host.logRoot), onFail = { host.logWarn("session log: $it"); logWarned = true; main.post { refresh() } })
             log = sl
+            activeSessionLog = sl
             if (keepTranscript) transcript = runCatching { Transcript.open(host.logRoot) }
                 .onFailure { host.logWarn("transcript", it); transcriptFailed = true; refresh() }.getOrNull()
             sl?.write(mapOf("ev" to "session_start", "app" to host.appVersion,
@@ -501,6 +504,7 @@ class CaptionSession(private val host: SessionHost) {
         } finally {
             // the pipeline workers have exited (or never started), so this is the last event
             log?.let { it.write(mapOf("ev" to "session_end", "overloaded" to overloaded)); it.close() } // failure → onFail
+            activeSessionLog = null
             // a failure stays shown on the window an ended session keeps
             transcript?.let { it.close(); if (it.failed) transcriptFailed = true }; transcript = null
             // Detach the pipeline under the same lock stop uses; the native free happens outside it.
@@ -648,7 +652,7 @@ class CaptionSession(private val host: SessionHost) {
                 val displayMs = now - c.audioEndAt
                 lastUpdateMs[key] = displayMs
                 host.logInfo("shown seg=${c.segmentId}.${c.revision}${if (c.isFinal) "F" else "d"} update=${displayMs}ms hal=${!c.timeEstimated}")
-                log?.write(mapOf("ev" to "caption_display", "seg" to c.segmentId, "rev" to c.revision,
+                activeSessionLog?.write(mapOf("ev" to "caption_display", "seg" to c.segmentId, "rev" to c.revision,
                     "final" to c.isFinal, "capture_to_display_ms" to displayMs,
                     "audio_time_estimated" to c.timeEstimated))
             }
