@@ -204,4 +204,32 @@ class TranslationTest {
         assertNull(LlmProfile.name("x".repeat(LlmProfile.MAX_NAME + 1), list).first)
         assertEquals("p6", LlmProfile.newId(listOf(LlmProfile("p5", "a")), now = 5))
     }
+    @Test
+    fun geminiDeveloperApiUsesItsNativeOpenAiCompatiblePath() {
+        assertEquals(
+            null to "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            ByokTranslator.chatUrl("https://generativelanguage.googleapis.com")
+        )
+        assertEquals(
+            null to "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            ByokTranslator.chatUrl("https://generativelanguage.googleapis.com/v1beta/openai/")
+        )
+        assertEquals(
+            null to "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            ByokTranslator.chatUrl("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+        )
+    }
+
+    @Test
+    fun ordinaryOpenAiCompatibleUrlsKeepTheirExistingPathBehavior() {
+        assertEquals(
+            null to "https://api.deepseek.com/v1/chat/completions",
+            ByokTranslator.chatUrl("https://api.deepseek.com")
+        )
+        assertEquals(
+            null to "https://api.deepseek.com/v1/chat/completions",
+            ByokTranslator.chatUrl("https://api.deepseek.com/v1")
+        )
+    }
+
 }
