@@ -649,12 +649,16 @@ class PipelineTest {
     @Test
     fun aRetranslationNeverRunsAlongsideAnotherTranslation() {
         val inside = AtomicInteger(0); val maxInside = AtomicInteger(0)
+        val retryInside = AtomicBoolean(false); val retryOverlap = AtomicBoolean(false)
         val threads = Collections.synchronizedSet(HashSet<String>()); val calls = Collections.synchronizedList(ArrayList<String>())
         val mt = object : Mt {
             override fun translate(prompt: String): MtResult? {
+                val retry = prompt.contains(FIX_NOTES["negation"]!!)
+                if (retry) retryInside.set(true) else if (retryInside.get()) retryOverlap.set(true)
                 val n = inside.incrementAndGet(); maxInside.accumulateAndGet(n, ::maxOf)
+                if (retry && n > 1) retryOverlap.set(true)
                 try { threads.add(Thread.currentThread().name); calls.add(prompt); Thread.sleep(20); return MtResult("zh(x)", 'e', 1, 1) }
-                finally { inside.decrementAndGet() }
+                finally { inside.decrementAndGet(); if (retry) retryInside.set(false) }
             }
             override fun cancel() {}
         }
@@ -665,8 +669,10 @@ class PipelineTest {
             for (s in 1L..3L) { p.submit(job(s, 1, false, s.toInt() * 10 + 1)); p.submit(job(s, 2, true, s.toInt() * 10)) }
             assertTrue(done.await(5, TimeUnit.SECONDS))
         } finally { p.stop(); p.awaitStopped() }
-        assertEquals(1, maxInside.get())
-        assertEquals(setOf("jpsub-mt"), threads.toSet())
+        // At most one live draft plus one final may run together; a correction/retranslation is exclusive.
+        assertTrue("unexpected MT concurrency: ${maxInside.get()}", maxInside.get() <= 2)
+        assertFalse("a correction overlapped another request", retryOverlap.get())
+        assertTrue(threads.contains("jpsub-mt-final"))
         assertEquals(3, calls.count { it.contains(FIX_NOTES["negation"]!!) })
     }
 
