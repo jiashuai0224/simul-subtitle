@@ -234,7 +234,7 @@ class CaptionSession(private val host: SessionHost) {
             activeSessionLog = sl
             if (keepTranscript) transcript = runCatching { Transcript.open(host.logRoot) }
                 .onFailure { host.logWarn("transcript", it); transcriptFailed = true; refresh() }.getOrNull()
-            sl?.write(mapOf("ev" to "session_start", "app" to host.appVersion,
+            sl?.write(mapOf("ev" to "session_start", "diagnostics_version" to 2, "app" to host.appVersion,
                 "jev_requested" to jevEnds, "jev_ends" to jevEnds, "jev_check" to jevCheck, "final_only" to prefs.finalOnly,
                 "mt_engine" to "byok",
                 "load_ms" to (t2 - t0)) + host.deviceInfo(s0.byok?.url) + s0.log())
