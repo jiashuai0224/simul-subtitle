@@ -997,7 +997,7 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = (8 * dpx).toInt() })
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (6 * dpx).toInt() })
-        box.addView(hint("填一个 OpenAI 兼容接口的 LLM 服务来翻译字幕，只发送识别出的文字，不发送声音。\n模型要求：必须能关闭思考（深度思考 / reasoning），否则每句都要等很久；尽量选回复速度快的模型，字幕才跟得上。"))
+        box.addView(hint("填一个 OpenAI 兼容接口，或 Google AI Studio 的 Gemini API 来翻译字幕；只发送识别出的文字，不发送声音。Gemini 会自动使用 Google 原生兼容路径，不需要代理。\n模型尽量选择响应快、支持低思考级别的 Flash / Flash-Lite。"))
         fun field(title: String, value: String, hintText: String, password: Boolean = false): android.widget.EditText {
             box.addView(label(title))
             return android.widget.EditText(this).apply {
@@ -1009,8 +1009,8 @@ class MainActivity : Activity() {
             }
         }
         val d = byokDraft ?: ByokDraft(prefs.byokUrl, prefs.byokModel).also { byokDraft = it }
-        val url = field("服务地址（OpenAI 兼容）", d.url, "例如 https://api.deepseek.com，结尾有没有 /v1 都可以")
-        val model = field("模型 ID", d.model, "例如 deepseek-chat")
+        val url = field("服务地址（OpenAI 兼容 / Gemini）", d.url, "Gemini: https://generativelanguage.googleapis.com/v1beta/openai")
+        val model = field("模型 ID", d.model, "例如 gemini-3.5-flash-lite 或 deepseek-chat")
         val saved = prefs.byokKey?.takeUnless { d.clearKey }
         val key = field(when {
             saved != null -> "API Key：已保存（…${saved.takeLast(4)}）"
