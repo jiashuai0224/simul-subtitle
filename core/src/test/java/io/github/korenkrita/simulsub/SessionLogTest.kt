@@ -30,6 +30,35 @@ class SessionLogTest {
     }
 
     @Test
+    fun diagnosticLogsKeepTimingsButRemoveSpeechPromptsResponsesUrlsAndCredentials() {
+        val log = SessionLog(tmp.newFolder())
+        log.write(mapOf(
+            "ev" to "mt",
+            "seg" to 42,
+            "queue_ms" to 125,
+            "first_content_ms" to 840,
+            "http" to 200,
+            "ja" to "私の秘密の発言",
+            "zh" to "这是私人译文",
+            "prompt" to "translate this private prompt",
+            "request" to "{\\\"model\\\":\\\"secret-model\\\"}",
+            "raw" to "private raw response",
+            "response" to "private provider response",
+            "mt_url" to "https://example.com/v1?key=do-not-leak",
+            "api_key" to "AIza-this-must-not-appear",
+            "error" to "authorization=BearerSecret https://host.invalid/private"
+        ))
+        assertTrue(log.close())
+        val line = log.file.readText()
+        assertTrue(line.contains("\\"queue_ms\\":125"))
+        assertTrue(line.contains("\\"first_content_ms\\":840"))
+        assertTrue(line.contains("\\"http\\":200"))
+        for (secret in listOf("私の秘密の発言", "这是私人译文", "private prompt", "secret-model",
+            "private raw response", "private provider response", "do-not-leak", "AIza-this-must-not-appear",
+            "BearerSecret", "host.invalid")) assertFalse("leaked $secret", line.contains(secret))
+    }
+
+    @Test
     fun aFileIsOnlyListedAsCompleteAfterAClose() {
         val root = tmp.newFolder()
         val log = SessionLog(SessionLog.dir(root))
