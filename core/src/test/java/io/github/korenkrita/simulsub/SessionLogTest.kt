@@ -50,9 +50,9 @@ class SessionLogTest {
         ))
         assertTrue(log.close())
         val line = log.file.readText()
-        assertTrue(line.contains("\\"queue_ms\\":125"))
-        assertTrue(line.contains("\\"first_content_ms\\":840"))
-        assertTrue(line.contains("\\"http\\":200"))
+        assertTrue(line.contains("\"queue_ms\":125"))
+        assertTrue(line.contains("\"first_content_ms\":840"))
+        assertTrue(line.contains("\"http\":200"))
         for (secret in listOf("私の秘密の発言", "这是私人译文", "private prompt", "secret-model",
             "private raw response", "private provider response", "do-not-leak", "AIza-this-must-not-appear",
             "BearerSecret", "host.invalid")) assertFalse("leaked $secret", line.contains(secret))
