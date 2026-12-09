@@ -1,6 +1,6 @@
 # 翻译（BYOK）
 
-同传字幕使用你自备的 **OpenAI 兼容接口（BYOK）** 进行实时翻译：服务地址、模型 ID 与 API Key 均由你自己提供，费用由对应服务商按你的实际 Token 用量收取。在「设置 → 翻译」的 LLM API 顶部可新建、重命名、删除和切换多套配置（每套独立保存地址、模型 ID、API Key、User-Agent 与自定义请求头；字幕运行中切换会从下一句开始生效）。
+同传字幕使用你自备的 **OpenAI 兼容接口（BYOK）** 进行实时翻译，也原生识别 Google AI Studio 的 Gemini Developer API 地址：服务地址、模型 ID 与 API Key 均由你自己提供，费用由对应服务商按你的实际 Token 用量收取。在「设置 → 翻译」的 LLM API 顶部可新建、重命名、删除和切换多套配置（每套独立保存地址、模型 ID、API Key、User-Agent 与自定义请求头；字幕运行中切换会从下一句开始生效）。
 
 > 翻译请求仅发送本地语音识别转写出的**纯文本**与提示词，不发送任何音频数据。
 
@@ -17,8 +17,8 @@
 
 ### 接口协议与安全策略
 
-- **请求路径**：调用 OpenAI 兼容的 `POST {地址}/v1/chat/completions`（填入的地址末尾带不带 `/v1` 均可自动处理）。
-- **鉴权头**：携带 `Authorization: Bearer {key}`；当 API Key 留空时不发送 `Authorization` 头（方便接入无需鉴权的本地或公共服务）。
+- **请求路径**：普通 OpenAI 兼容服务调用 `POST {地址}/v1/chat/completions`（末尾带不带 `/v1` 均可自动处理）；当主机名为 `generativelanguage.googleapis.com` 时，自动改用 Google Gemini Developer API 的 `POST {地址}/v1beta/openai/chat/completions`，不会再错误拼接 `/v1`。
+- **鉴权头**：携带 `Authorization: Bearer {key}`；Gemini Developer API 也接受该 Bearer Key 方式。当 API Key 留空时不发送 `Authorization` 头（方便接入无需鉴权的本地或公共服务）。
 - **安全约束**：仅接受 `https://` 地址，不允许包含用户名、`?` 查询参数或 `#` 锚点；请求**不跟随 HTTP 重定向**，防止 API Key 被重定向泄露到第三方域名。
 - **凭据与日志脱敏**：
   - API Key 在 Android 经 **Android Keystore** 加密、在 macOS 存入**登录钥匙串**、在 Windows 经 **DPAPI** 加密保存。
@@ -26,7 +26,7 @@
 
 ### 自动探测关闭思考参数
 
-各家服务商关闭思考的字段名称并不统一。首次使用某个「服务地址 + 模型 ID」组合时（点击「测试连接」或首次开始字幕），App 会用一句固定的日语依次尝试以下 7 种参数（每次最多等待 8 秒，均计为一次正常请求）：
+各家服务商关闭思考的字段名称并不统一。首次使用某个「服务地址 + 模型 ID」组合时（点击「测试连接」或首次开始字幕），App 会用一句固定的日语依次尝试以下 7 种参数（每次最多等待 8 秒，均计为一次正常请求）。对 Google Gemini Developer API，优先尝试其支持的 `reasoning_effort: "minimal"`，以避免先发送多个会被拒绝的供应商专用参数：
 
 | 探测顺序 | 请求体附加参数 | 常见适用服务 / 模型 |
 |---|---|---|
