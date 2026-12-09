@@ -1,6 +1,7 @@
 package io.github.korenkrita.simulsub
 
 import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Monotonic milliseconds; every timestamp in the pipeline uses this clock. */
 fun monoMs(): Long = System.nanoTime() / 1_000_000
@@ -287,6 +288,8 @@ class Pipeline(
     private val asrQueue = LinkedBlockingDeque<Queued>()
     private val mtQueue = LinkedBlockingDeque<MtJob>()
     private var pendingFinalAudioMs = 0L
+    /** actual network MT calls currently executing across the final and draft workers */
+    private val activeMtCalls = AtomicInteger(0)
     /** finals taken off a queue and not yet delivered (guarded by [lock]) */
     private var inFlightFinals = 0
     /** guarded by [lock]: a draft request already using the shared translator */
@@ -348,11 +351,17 @@ class Pipeline(
     /** Called from the audio thread. Never blocks. @return false if refused (stopped or overloaded). */
     fun submit(job: AsrJob): Boolean {
         val backlog: Int
+        var replacedDrafts = 0
+        var asrDepth = 0
+        var mtDepth = 0
+        var pendingAudio = 0L
+        var didOverload = false
         synchronized(lock) {
             if (!running || overloaded || failed) return false
             // A sentence-end candidate is a question the Segmenter is waiting on: a plain draft must not evict it,
             // only a newer candidate or the final (which ends the wait) may.
             val evicts = job.isFinal || job.endOfSpeech
+            replacedDrafts = asrQueue.count { it.job.segmentId == job.segmentId && !it.job.isFinal && (evicts || !it.job.endOfSpeech) }
             asrQueue.removeIf { it.job.segmentId == job.segmentId && !it.job.isFinal && (evicts || !it.job.endOfSpeech) }
             if (job.isFinal) {
                 if (job.segmentId > lastFinalSeg) lastFinalSeg = job.segmentId
@@ -361,9 +370,21 @@ class Pipeline(
             }
             asrQueue.addLast(Queued(job, clock()))
             backlog = pendingFinals()
+            asrDepth = asrQueue.size
+            mtDepth = mtQueue.size
+            pendingAudio = pendingFinalAudioMs
+            didOverload = overloaded
         }
+        log(mapOf("ev" to "pipeline_submit", "seg" to job.segmentId, "rev" to job.revision,
+            "final" to job.isFinal, "eos" to job.endOfSpeech, "audio_ms" to audioMs(job),
+            "asr_queue" to asrDepth, "mt_queue" to mtDepth, "pending_finals" to backlog,
+            "pending_final_audio_ms" to pendingAudio, "replaced_drafts" to replacedDrafts))
         onBacklog(backlog)
-        if (overloaded) onOverload()
+        if (didOverload) {
+            log(mapOf("ev" to "pipeline_overload", "seg" to job.segmentId, "pending_finals" to backlog,
+                "pending_final_audio_ms" to pendingAudio, "limit_audio_ms" to maxPendingAudioMs))
+            onOverload()
+        }
         return true
     }
 
@@ -498,12 +519,16 @@ class Pipeline(
             // the segment's settings are fixed before its first recognition, so a change during it applies to the next one
             val setup = setupOf(q.job.segmentId)
             val start = clock()
+            log(mapOf("ev" to "asr_start", "seg" to q.job.segmentId, "rev" to q.job.revision,
+                "final" to q.job.isFinal, "queue_wait_ms" to (start - q.submittedAt),
+                "asr_queue_remaining" to asrQueue.size))
             val ja = recognizeKeepingLostDraft(q.job, setup)
             val end = clock()
             if (!running) return
             val job = q.job
-            log(mapOf("ev" to "asr", "seg" to job.segmentId, "rev" to job.revision, "final" to job.isFinal,
-                "eos" to job.endOfSpeech, "audio_ms" to audioMs(job), "ms" to end - start, "text" to ja))
+            log(mapOf("ev" to "asr_done", "seg" to job.segmentId, "rev" to job.revision, "final" to job.isFinal,
+                "eos" to job.endOfSpeech, "audio_ms" to audioMs(job), "queue_ms" to (start - q.submittedAt),
+                "duration_ms" to (end - start), "result_chars" to ja.length, "has_text" to hasText(ja)))
             // judgeEnds alone: a session may start without a key and get one later (the setup then has a judge)
             if (judgeEnds && job.endOfSpeech) {
                 // nothing recognised = nothing to wait for; otherwise ask, replacing an older question not yet sent.
@@ -512,27 +537,31 @@ class Pipeline(
                 if (!hasText(ja) || setup.judge == null || setup.judge.paused() != null) hints[job.segmentId to job.revision] = false to -1
                 else pendingJudge.set(Triple(job, ja, setup))
             }
+            var queuedForMt = false
+            var replacedMtDrafts = 0
+            var mtDepthAfterEnqueue = 0
             synchronized(lock) {
                 // A draft that already ran is kept even if a newer draft is queued: on a slow phone every
                 // draft would otherwise be superseded before it reaches MT and nothing would be shown.
                 if (!q.job.isFinal && !hasText(ja)) return@synchronized
                 // a sentence-end candidate was recognized for Jev; it is only translated if drafts are wanted now
                 if (!q.job.isFinal && !drafts()) return@synchronized
-                // A draft that barely grew since the one already sent would translate to nearly the same line: skip it
-                // and let the newer text ride along with the next one (see DRAFT_MIN_NEW_CHARS). Only here, after the
-                // checks above and before the queue is touched: a skipped draft must not drop the one already queued,
-                // and a draft that was never translated must not become what the next one is measured against.
-                // A final always goes through.
-                // the next plain draft is skipped only after a plain one (a sentence-end candidate is recognized anyway)
                 if (!q.job.isFinal && !worthSendingDraft(q.job.segmentId, ja)) {
                     if (!q.job.endOfSpeech) skipNextDraft += q.job.segmentId
                     return@synchronized
                 }
                 skipNextDraft.remove(q.job.segmentId)
+                replacedMtDrafts = mtQueue.count { it.q.job.segmentId == q.job.segmentId && !it.q.job.isFinal }
                 mtQueue.removeIf { it.q.job.segmentId == q.job.segmentId && !it.q.job.isFinal }
                 mtQueue.addLast(MtJob(q, ja, start, end, setup))
+                mtDepthAfterEnqueue = mtQueue.size
+                queuedForMt = true
                 if (q.job.isFinal) inFlightFinals-- // now counted by mtQueue
             }
+            if (queuedForMt) log(mapOf("ev" to "mt_enqueue", "seg" to q.job.segmentId, "rev" to q.job.revision,
+                "final" to q.job.isFinal, "queue_wait_asr_ms" to (start - q.submittedAt),
+                "asr_ms" to (end - start), "mt_queue" to mtDepthAfterEnqueue,
+                "replaced_drafts" to replacedMtDrafts))
             // the final carries its setup on (MtJob): the segment needs no lookup any more
             if (q.job.isFinal) forget(q.job.segmentId)
         }
@@ -774,14 +803,29 @@ class Pipeline(
                 }
                 if (!allowed) continue
             }
+            val activeNow = if (translatable) activeMtCalls.incrementAndGet() else activeMtCalls.get()
+            if (translatable) log(mapOf("ev" to "mt_start", "seg" to job.segmentId, "rev" to job.revision,
+                "final" to job.isFinal, "worker" to if (finalsOnly) "final" else "draft",
+                "queue_wait_ms" to (start - j.asrEndAt), "active_mt_calls" to activeNow,
+                "mt_queue_remaining" to mtQueue.size, "pending_finals" to synchronized(lock) { pendingFinals() + inFlightFinals }))
             val r = try {
                 if (translatable) translate(job, j.setup, 1, j.ja, emptyList(), ctx) else null
             } finally {
+                if (translatable) {
+                    val activeAfter = activeMtCalls.decrementAndGet()
+                    log(mapOf("ev" to "mt_worker_end", "seg" to job.segmentId, "rev" to job.revision,
+                        "final" to job.isFinal, "worker" to if (finalsOnly) "final" else "draft",
+                        "active_mt_calls" to activeAfter))
+                }
                 if (!job.isFinal && translatable) synchronized(lock) {
                     draftTranslationInFlight = false
                     lock.notifyAll()
                 }
             }
+            if (translatable) log(mapOf("ev" to "mt_result", "seg" to job.segmentId, "rev" to job.revision,
+                "final" to job.isFinal, "usable" to (r?.usable == true), "http" to r?.http,
+                "first_content_ms" to r?.firstContentMs, "duration_ms" to (clock() - start),
+                "error" to r?.error))
             if (job.isFinal) rememberFinal(job.segmentId, j.ja) // context for the following segments, also when this one fails
             if (!running) return
             // A final may have overtaken this draft while its network request was in flight. Do not publish
