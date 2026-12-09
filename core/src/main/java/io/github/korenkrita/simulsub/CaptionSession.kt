@@ -645,8 +645,12 @@ class CaptionSession(private val host: SessionHost) {
         for (c in shown) {
             val key = c.segmentId to c.revision
             if (key !in lastUpdateMs && c.audioEndAt > 0) {
-                lastUpdateMs[key] = now - c.audioEndAt
-                host.logInfo("shown seg=${c.segmentId}.${c.revision}${if (c.isFinal) "F" else "d"} update=${now - c.audioEndAt}ms hal=${!c.timeEstimated}")
+                val displayMs = now - c.audioEndAt
+                lastUpdateMs[key] = displayMs
+                host.logInfo("shown seg=${c.segmentId}.${c.revision}${if (c.isFinal) "F" else "d"} update=${displayMs}ms hal=${!c.timeEstimated}")
+                log?.write(mapOf("ev" to "caption_display", "seg" to c.segmentId, "rev" to c.revision,
+                    "final" to c.isFinal, "capture_to_display_ms" to displayMs,
+                    "audio_time_estimated" to c.timeEstimated))
             }
         }
         if (lastUpdateMs.size > 64) lastUpdateMs.keys.removeAll { k -> shown.none { it.segmentId to it.revision == k } }
