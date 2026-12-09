@@ -1201,7 +1201,7 @@ class MainActivity : Activity() {
         val active = SessionLog.activeFiles()
         listedLogs = files.map { it.name } to active
         // off by default; the switch takes effect from the next start (a running session keeps what it began with)
-        switchRow(box, "记录每次使用", "打开后，每次开始字幕会在手机上留一份文字记录：识别结果、翻译的提示词和译文、在线 Decisions 模型辅助的请求和回答，不含声音和 key。只有你点「分享」才会离开手机，出问题时可以发给开发者帮助排查。从下次开始字幕起生效。",
+        switchRow(box, "详细诊断日志", "打开后，每次开始字幕都会在手机本地记录 ASR 耗时、翻译队列等待、Gemini 首字时间、请求耗时、HTTP 状态、超时、积压、并发数和字幕显示延迟。日志自动隐藏原文、译文、提示词、请求/响应内容、服务地址和密钥；不录音。只有你主动点「分享」才会导出。从下次开始字幕起生效。",
             prefs.keepLogs) { prefs.keepLogs = it; renderLogs() }
         if (files.isEmpty()) {
             box.addView(TextView(this).apply {
