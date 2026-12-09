@@ -526,7 +526,7 @@ class Pipeline(
             val end = clock()
             if (!running) return
             val job = q.job
-            log(mapOf("ev" to "asr_done", "seg" to job.segmentId, "rev" to job.revision, "final" to job.isFinal,
+            log(mapOf("ev" to "asr", "seg" to job.segmentId, "rev" to job.revision, "final" to job.isFinal,
                 "eos" to job.endOfSpeech, "audio_ms" to audioMs(job), "queue_ms" to (start - q.submittedAt),
                 "duration_ms" to (end - start), "result_chars" to ja.length, "has_text" to hasText(ja)))
             // judgeEnds alone: a session may start without a key and get one later (the setup then has a judge)
