@@ -41,7 +41,7 @@ class SessionLogTest {
             "ja" to "私の秘密の発言",
             "zh" to "这是私人译文",
             "prompt" to "translate this private prompt",
-            "request" to "{\\\"model\\\":\\\"secret-model\\\"}",
+            "request" to """{"model":"secret-model"}""",
             "raw" to "private raw response",
             "response" to "private provider response",
             "mt_url" to "https://example.com/v1?key=do-not-leak",
