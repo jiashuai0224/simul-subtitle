@@ -19,6 +19,16 @@
 
 - **请求路径**：普通 OpenAI 兼容服务调用 `POST {地址}/v1/chat/completions`（末尾带不带 `/v1` 均可自动处理）；当主机名为 `generativelanguage.googleapis.com` 时，自动改用 Google Gemini Developer API 的 `POST {地址}/v1beta/openai/chat/completions`，不会再错误拼接 `/v1`。
 - **鉴权头**：携带 `Authorization: Bearer {key}`；Gemini Developer API 也接受该 Bearer Key 方式。当 API Key 留空时不发送 `Authorization` 头（方便接入无需鉴权的本地或公共服务）。
+
+**Google AI Studio 示例：**
+
+| 配置项 | 填写内容 |
+|---|---|
+| 服务地址 | `https://generativelanguage.googleapis.com/v1beta/openai`（也可只填域名，App 会自动补齐） |
+| 模型 ID | 例如 `gemini-3.5-flash-lite` |
+| API Key | Google AI Studio 创建的 Gemini API Key |
+
+App 会自动选择 Gemini 的官方兼容路径，不需要在高级设置里手动添加 Authorization 请求头。
 - **安全约束**：仅接受 `https://` 地址，不允许包含用户名、`?` 查询参数或 `#` 锚点；请求**不跟随 HTTP 重定向**，防止 API Key 被重定向泄露到第三方域名。
 - **凭据与日志脱敏**：
   - API Key 在 Android 经 **Android Keystore** 加密、在 macOS 存入**登录钥匙串**、在 Windows 经 **DPAPI** 加密保存。
