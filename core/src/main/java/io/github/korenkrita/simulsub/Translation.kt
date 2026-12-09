@@ -621,9 +621,21 @@ class ByokTranslator(
      * changes (wrong key, unknown model, rate limit, not reachable).
      */
     fun probe(steps: MutableList<Step>): ThinkingOff? {
-        // Gemini 3.x supports reasoning_effort=minimal (not none). Try it first to avoid
-        // several billable 400 responses from provider-specific fields it does not recognize.
-        val gemini = runCatching { java.net.URI(service.url).host.equals("generativelanguage.googleapis.com", true) }.getOrDefault(false)
+        val gemini = runCatching {
+            java.net.URI(service.url).host.equals("generativelanguage.googleapis.com", true)
+        }.getOrDefault(false)
+
+        // Gemini 3.5 Flash-Lite defaults to MINIMAL thinking. The native model setting is
+        // thinking_level.MINIMAL; the OpenAI Chat Completions adapter documents reasoning_effort
+        // as low/medium/high. Do not send "minimal" as reasoning_effort or probe unrelated
+        // providers' switches; use one plain request with no reasoning field instead.
+        if (gemini && service.model.equals("gemini-3.5-flash-lite", ignoreCase = true)) {
+            val v = THINKING_OFF.first { it.name == "none" }
+            val result = call(byokUser(PROBE_TEXT), v, deadlineMs)
+            steps += Step(v, result)
+            return v.takeIf { result.stop == 'e' && result.text.isNotEmpty() && !result.thinking }
+        }
+
         val order = if (gemini) listOf(THINKING_OFF.first { it.name == "minimal" }) +
             THINKING_OFF.filterNot { it.name == "minimal" } else THINKING_OFF
         for (v in order) {
