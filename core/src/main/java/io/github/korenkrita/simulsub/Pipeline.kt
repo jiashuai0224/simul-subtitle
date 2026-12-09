@@ -777,8 +777,25 @@ class Pipeline(
                     // finish, then keep the translator exclusively for this correction.
                     while (running && synchronized(lock) { draftTranslationInFlight }) Thread.sleep(5)
                     val t0 = clock()
-                    if (!req.stale()) req.result = translate(req.j.q.job, req.j.setup, 2, req.j.ja, listOf(req.note), req.previous)
+                    val activeNow = activeMtCalls.incrementAndGet()
+                    log(mapOf("ev" to "mt_start", "seg" to req.j.q.job.segmentId,
+                        "rev" to req.j.q.job.revision, "final" to true, "worker" to "retry",
+                        "queue_wait_ms" to (t0 - req.j.asrEndAt), "active_mt_calls" to activeNow,
+                        "mt_queue_remaining" to mtQueue.size))
+                    try {
+                        if (!req.stale()) req.result = translate(req.j.q.job, req.j.setup, 2, req.j.ja, listOf(req.note), req.previous)
+                    } finally {
+                        val activeAfter = activeMtCalls.decrementAndGet()
+                        log(mapOf("ev" to "mt_worker_end", "seg" to req.j.q.job.segmentId,
+                            "rev" to req.j.q.job.revision, "final" to true, "worker" to "retry",
+                            "active_mt_calls" to activeAfter))
+                    }
                     req.ms = clock() - t0
+                    log(mapOf("ev" to "mt_result", "seg" to req.j.q.job.segmentId,
+                        "rev" to req.j.q.job.revision, "final" to true, "worker" to "retry",
+                        "usable" to (req.result?.usable == true), "http" to req.result?.http,
+                        "first_content_ms" to req.result?.firstContentMs, "duration_ms" to req.ms,
+                        "error" to req.result?.error))
                 } catch (t: Throwable) {
                     // visible to the waiting check thread before it wakes: it must not publish this final as checked
                     req.crashed = true; throw t
