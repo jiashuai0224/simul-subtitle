@@ -8,7 +8,7 @@
 
 ## 对模型的要求
 
-- **必须能关闭思考（深度思考 / Reasoning）**：实时字幕需要逐句低延迟返回，开启思考会让每句话多等很久。首次连接某个模型时，App 会自动探测关闭思考所需的参数并缓存（见下文）。
+- **优先选择低思考或可关闭思考的模型**：实时字幕需要逐句低延迟返回。首次连接时 App 会自动探测合适参数并缓存；Gemini 3.x 的部分 Flash / Flash-Lite 型号使用 `reasoning_effort: "minimal"` 作为最低思考等级，并非所有型号都支持完全关闭思考。
 - **尽量选择响应快的模型**：正式翻译采用流式请求（`stream: true`），发出后 **5 秒内**未收到首字即判为失败，收到首字后整句最长等待 **8 秒**（断网或超时显示「翻译失败」，不自动重试）。模型响应越快，字幕越跟得上说话人。
 
 ---
@@ -34,8 +34,8 @@
 | 2 | `chat_template_kwargs: {"enable_thinking": false, "thinking": false}` | vLLM / SGLang 部署的 Qwen3、DeepSeek 等 |
 | 3 | `enable_thinking: false` | SiliconFlow、阿里云百炼（通义千问）等 |
 | 4 | `reasoning: {"enabled": false}` | OpenRouter |
-| 5 | `reasoning_effort: "none"` | OpenAI 推理模型、Gemini 的 OpenAI 兼容接口 |
-| 6 | `reasoning_effort: "minimal"`，并在系统提示词末尾要求不思考、直接输出译文 | Gemma 4（如 Gemini 接口上的 `gemma-4-26b-a4b-it`）：只接受 minimal / high，minimal 下仍可能思考 |
+| 5 | `reasoning_effort: "none"` | 支持关闭思考的 OpenAI 推理模型及部分 Gemini 型号（具体取决于模型） |
+| 6 | `reasoning_effort: "minimal"`，并在系统提示词末尾要求不思考、直接输出译文 | Gemini 3.x Flash / Flash-Lite 等支持 minimal 的型号；Gemma 4 等型号也可能需要此方式 |
 | 7 | 不加额外参数 | 本身不带思考模式的常规对话模型 |
 
 - **命中与缓存**：第一种**正常返回译文且未检测到思考内容**的参数会被记录下来，后续对该「地址 + 模型」的所有请求自动沿用（注：这代表该次响应未观测到思考输出，部分服务端也可能隐藏思考过程）。
