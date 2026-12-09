@@ -35,6 +35,7 @@ export JAVA_HOME=<jdk17> ANDROID_HOME=~/Library/Android/sdk
 
 - **代理配置**：需要代理时可使用 `HTTPS_PROXY=... ./setup.sh`，以及 `./gradlew -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=7890 ...`。
 - **构建产物**：Release APK 位于 `app/build/outputs/apk/release/app-release.apk`（约 90 MB，其中约 78 MB 识别模型不压缩存放，原生库压缩存放并在安装时解压）。
+- **Gemini API 支持**：核心模块会按 `generativelanguage.googleapis.com` 主机名自动生成 Gemini Developer API 的 Chat Completions 路径；不增加第三方 SDK 或代理依赖。
 - **运行单元测试**：上面的 `assembleRelease` 仅编译测试代码而不执行；如需运行全部单元测试：
   ```bash
   ./gradlew :core:test :app:testDebugUnitTest
