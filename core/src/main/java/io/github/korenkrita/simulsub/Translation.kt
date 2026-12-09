@@ -535,7 +535,11 @@ class ByokTranslator(
     private val service: ByokService,
     private val system: String,
     private val variant: ThinkingOff?,
-    private val deadlineMs: Long = 8_000,
+    // Gemini over mobile networks can take a little longer to finish a streamed sentence. Give it a
+    // 15 s completion budget while keeping the 5 s first-token cutoff; other providers retain the old 8 s budget.
+    private val deadlineMs: Long = if (runCatching {
+        java.net.URI(service.url).host.equals("generativelanguage.googleapis.com", ignoreCase = true)
+    }.getOrDefault(false)) 15_000 else 8_000,
     private val maxTokens: Int = mtMaxTokens(Target.ZH),
     private val firstContentMs: Long = FIRST_CONTENT_MS,
 ) : Mt {
@@ -687,7 +691,7 @@ class ByokTranslator(
             r.http == 429 -> "请求太频繁或额度用完（HTTP 429）"
             r.http == 412 -> "被服务的防火墙拦下了（HTTP 412），可能要在「高级设置」里填它要求的 User-Agent"
             r.http != null && r.http != 0 && r.http != 200 -> "服务返回错误（HTTP ${r.http}）"
-            r.error?.startsWith("deadline") == true -> "8 秒内没有翻完"
+            r.error?.startsWith("deadline") == true -> "请求超过时间限制，未能完成翻译"
             r.error?.startsWith("no content") == true -> "${FIRST_CONTENT_MS / 1000} 秒内没有收到译文"
             r.error == "bad response" || r.error == "finish_reason" -> "回复的格式不对，可能不是 OpenAI 兼容的流式接口"
             r.error == null -> "没有收到译文"
