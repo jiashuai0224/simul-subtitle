@@ -8,9 +8,10 @@ import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 
 /**
- * One JSONL file per capture session, for offline analysis (term extraction, tuning): every ASR result, every MT call
- * with its full prompt and raw output, every Jev request with its raw response, and every caption shown.
- * Each line is one JSON object with "ev" (event type) and "t" (monoMs). No audio, no API keys.
+ * One privacy-safe JSONL diagnostic file per capture session. It records timing, queue, concurrency, HTTP status,
+ * error category and caption-display events. Speech text, prompts, raw request/response bodies, endpoint URLs,
+ * headers, credentials and API keys are removed before the event reaches disk.
+ * Each line is one JSON object with "ev" (event type) and "t" (monoMs). No audio or transcript content.
  *
  * Writes happen on one background thread so the pipeline never waits on storage. [write] never blocks: the queue is
  * bounded, and a full queue or a failed write sets [failed], calls [onFail] once (the overlay shows it), and later
@@ -76,7 +77,10 @@ class SessionLog(
 
     fun write(event: Map<String, Any?>) {
         if (failed != null || closing) return
-        if (!queue.offer(Json.encode(mapOf("t" to monoMs()) + event))) fail("日志写入跟不上，后面的记录已丢弃")
+        // Defense in depth: callers may log rich result objects, but diagnostics must never persist user speech,
+        // prompts, request/response bodies, endpoint URLs, headers, or credentials.
+        val safe = sanitizeMap(event)
+        if (!queue.offer(Json.encode(mapOf("t" to monoMs()) + safe))) fail("日志写入跟不上，后面的记录已丢弃")
     }
 
     /**
@@ -108,6 +112,33 @@ class SessionLog(
 
     companion object {
         private const val PART = ".part"
+        private val PRIVATE_FIELDS = setOf(
+            "ja", "zh", "text", "whole", "kept", "prompt", "system", "request", "raw", "response",
+            "body", "headers", "authorization", "api_key", "apikey", "key", "token", "secret",
+            "password", "url", "mt_url", "endpoint"
+        )
+        private val SECRET_PATTERN = Regex("(?i)(api[_-]?key|access[_-]?token|authorization|password|secret)\\s*[:=]\\s*[^\\s,;]+")
+        private val BEARER_PATTERN = Regex("(?i)Bearer\\s+[A-Za-z0-9._~+/-]+=*")
+        private val URL_PATTERN = Regex("https?://[^\\s\\\"']+", RegexOption.IGNORE_CASE)
+
+        private fun sanitizeMap(source: Map<String, Any?>): Map<String, Any?> =
+            source.mapNotNull { (key, value) ->
+                if (key.lowercase() in PRIVATE_FIELDS || key.lowercase().contains("apikey") ||
+                    key.lowercase().contains("secret") || key.lowercase().contains("password")) null
+                else sanitizeValue(value)?.let { key to it }
+            }.toMap()
+
+        private fun sanitizeValue(value: Any?): Any? = when (value) {
+            null, is Number, is Boolean -> value
+            is String -> value.replace(SECRET_PATTERN, "$1=[REDACTED]")
+                .replace(BEARER_PATTERN, "Bearer [REDACTED]")
+                .replace(URL_PATTERN, "[URL REDACTED]").take(240)
+            is Map<*, *> -> sanitizeMap(value.entries.mapNotNull { (k, v) ->
+                (k as? String)?.let { it to v }
+            }.toMap())
+            is Iterable<*> -> value.mapNotNull(::sanitizeValue)
+            else -> value.toString().take(120)
+        }
         private val NAMES = Any()
         fun dir(root: File) = File(root, "logs")
         /**
