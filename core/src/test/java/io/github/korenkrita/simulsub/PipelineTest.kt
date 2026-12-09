@@ -119,6 +119,42 @@ class PipelineTest {
         assertEquals("今日はゲーム配信を始めますよろしくお願いしますみなさんこんばんは", out.last().ja)
     }
 
+    @Test
+    fun aSlowDraftTranslationDoesNotBlockTheCompletedSentence() {
+        val draftEntered = CountDownLatch(1)
+        val releaseDraft = CountDownLatch(1)
+        val finalDone = CountDownLatch(1)
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val mt = object : Mt {
+            override fun translate(prompt: String): MtResult? {
+                val text = source(prompt)
+                if (text == "draft in progress") {
+                    draftEntered.countDown()
+                    releaseDraft.await()
+                    return MtResult("草稿译文", 'e', 1, 1)
+                }
+                return MtResult("最终译文", 'e', 1, 1)
+            }
+            override fun cancel() { releaseDraft.countDown() }
+        }
+        val asr = object : Asr {
+            override fun recognize(samples: FloatArray) =
+                if (samples.size == 1) "draft in progress" else "completed sentence"
+        }
+        val p = Pipeline(asr, mt, {
+            out.add(it)
+            if (it.isFinal) finalDone.countDown()
+        })
+        p.start()
+        p.submit(job(1, 1, false, 1))
+        assertTrue("draft request did not start", draftEntered.await(2, TimeUnit.SECONDS))
+        p.submit(job(1, 2, true, 2))
+        assertTrue("final was blocked by the slow draft", finalDone.await(2, TimeUnit.SECONDS))
+        assertEquals("completed sentence", out.single { it.isFinal }.ja)
+        releaseDraft.countDown()
+        p.stop(); p.awaitStopped()
+    }
+
     /** Reviewer repro: ASR slower than the draft interval, a newer draft is always queued when one finishes. */
     @Test
     fun slowAsrStillShowsDrafts() {
