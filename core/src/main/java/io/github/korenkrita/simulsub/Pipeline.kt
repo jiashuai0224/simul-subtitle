@@ -289,6 +289,10 @@ class Pipeline(
     private var pendingFinalAudioMs = 0L
     /** finals taken off a queue and not yet delivered (guarded by [lock]) */
     private var inFlightFinals = 0
+    /** guarded by [lock]: a draft request already using the shared translator */
+    private var draftTranslationInFlight = false
+    /** guarded by [lock]: a final correction/retranslation has priority over new drafts */
+    private var retryInProgress = false
     @Volatile private var running = false
     @Volatile private var overloaded = false
     @Volatile private var failed = false
@@ -735,16 +739,24 @@ class Pipeline(
     private fun mtLoop(finalsOnly: Boolean) {
         while (running && !failed) {
             // a retranslation the check thread waits on goes first; it is part of a final already counted
-            val req = if (finalsOnly) synchronized(lock) { retryQueue.pollFirst() } else null
+            val req = if (finalsOnly) synchronized(lock) {
+                retryQueue.pollFirst()?.also { retryInProgress = true }
+            } else null
             if (req != null) {
                 try {
+                    // A correction is more important than a disposable draft. Let the one draft already in flight
+                    // finish, then keep the translator exclusively for this correction.
+                    while (running && synchronized(lock) { draftTranslationInFlight }) Thread.sleep(5)
                     val t0 = clock()
                     if (!req.stale()) req.result = translate(req.j.q.job, req.j.setup, 2, req.j.ja, listOf(req.note), req.previous)
                     req.ms = clock() - t0
                 } catch (t: Throwable) {
                     // visible to the waiting check thread before it wakes: it must not publish this final as checked
                     req.crashed = true; throw t
-                } finally { req.done.countDown() }
+                } finally {
+                    synchronized(lock) { retryInProgress = false }
+                    req.done.countDown()
+                }
                 continue
             }
             val j = takeMatching(mtQueue, { it.q.job.isFinal == finalsOnly }, { it.q.job.isFinal }) ?: continue
@@ -755,7 +767,21 @@ class Pipeline(
             val ctx = previousFor(job.segmentId, j.setup.previousSentences)
             // nothing to translate in a segment of only punctuation ("。" "…"): a translator answers it with commentary
             val translatable = hasText(j.ja)
-            val r = if (translatable) translate(job, j.setup, 1, j.ja, emptyList(), ctx) else null
+            if (!job.isFinal && translatable) {
+                val allowed = synchronized(lock) {
+                    if (retryInProgress || retryQueue.isNotEmpty()) false
+                    else { draftTranslationInFlight = true; true }
+                }
+                if (!allowed) continue
+            }
+            val r = try {
+                if (translatable) translate(job, j.setup, 1, j.ja, emptyList(), ctx) else null
+            } finally {
+                if (!job.isFinal && translatable) synchronized(lock) {
+                    draftTranslationInFlight = false
+                    lock.notifyAll()
+                }
+            }
             if (job.isFinal) rememberFinal(job.segmentId, j.ja) // context for the following segments, also when this one fails
             if (!running) return
             // A final may have overtaken this draft while its network request was in flight. Do not publish
