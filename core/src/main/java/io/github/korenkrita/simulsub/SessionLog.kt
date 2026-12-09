@@ -117,8 +117,9 @@ class SessionLog(
             "body", "headers", "authorization", "api_key", "apikey", "key", "token", "secret",
             "password", "url", "mt_url", "endpoint"
         )
-        private val SECRET_PATTERN = Regex("(?i)(api[_-]?key|access[_-]?token|authorization|password|secret)\\s*[:=]\\s*[^\\s,;]+")
+        private val SECRET_PATTERN = Regex("(?i)([\\\"']?(?:api[_-]?key|key|access[_-]?token|token|authorization|password|secret)[\\\"']?)\\s*[:=]\\s*[\\\"']?[^\\s,;\\\"'}]+")
         private val BEARER_PATTERN = Regex("(?i)Bearer\\s+[A-Za-z0-9._~+/-]+=*")
+        private val GOOGLE_KEY_PATTERN = Regex("AIza[0-9A-Za-z_-]{20,}")
         private val URL_PATTERN = Regex("https?://[^\\s\\\"']+", RegexOption.IGNORE_CASE)
 
         private fun sanitizeMap(source: Map<String, Any?>): Map<String, Any?> =
@@ -132,6 +133,7 @@ class SessionLog(
             null, is Number, is Boolean -> value
             is String -> value.replace(SECRET_PATTERN, "$1=[REDACTED]")
                 .replace(BEARER_PATTERN, "Bearer [REDACTED]")
+                .replace(GOOGLE_KEY_PATTERN, "[API KEY REDACTED]")
                 .replace(URL_PATTERN, "[URL REDACTED]").take(240)
             is Map<*, *> -> sanitizeMap(value.entries.mapNotNull { (k, v) ->
                 (k as? String)?.let { it to v }
