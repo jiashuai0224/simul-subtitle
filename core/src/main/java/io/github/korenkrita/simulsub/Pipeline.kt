@@ -299,7 +299,10 @@ class Pipeline(
         running = true
         threads = listOfNotNull(
             Thread(guarded(::asrLoop), "jpsub-asr"),
-            Thread(guarded(::mtLoop), "jpsub-mt"),
+            // Keep drafts and finals on separate MT workers: a slow partial translation must not hold a completed
+            // sentence behind it. Finals still have exactly one worker, so their delivery order is preserved.
+            Thread(guarded { mtLoop(finalsOnly = true) }, "jpsub-mt-final"),
+            Thread(guarded { mtLoop(finalsOnly = false) }, "jpsub-mt-draft"),
             // The session switches decide whether these run at all (both are fixed for the session); a setup without
             // a judge (its key is missing for now) simply finds nothing to ask and pauses the feature.
             if (judgeEnds) Thread(guarded(::judgeLoop), "jpsub-jev") else null,
@@ -382,6 +385,29 @@ class Pipeline(
         }
         Thread.sleep(10)
         return null
+    }
+
+    /**
+     * Takes the first matching job without letting the draft worker consume a final (or vice versa).
+     * A final is counted as in-flight under the same lock used by submit/drain.
+     */
+    private fun <T> takeMatching(q: LinkedBlockingDeque<T>, matches: (T) -> Boolean, isFinal: (T) -> Boolean): T? {
+        val found = synchronized(lock) {
+            val it = q.iterator()
+            var picked: T? = null
+            while (it.hasNext()) {
+                val x = it.next()
+                if (matches(x)) {
+                    it.remove()
+                    if (isFinal(x)) inFlightFinals++
+                    picked = x
+                    break
+                }
+            }
+            picked
+        }
+        if (found == null) Thread.sleep(10)
+        return found
     }
 
     /** A draft as shown: its audio's samples (see [segAudio]), its text and that text in timed pieces (after any repair; null: no timings). */
@@ -702,10 +728,14 @@ class Pipeline(
         }
     }
 
-    private fun mtLoop() {
+    /**
+     * Drafts and finals translate independently. A draft is useful while speech continues, but must never delay a
+     * completed sentence; only the final worker consumes retries and final jobs, preserving final delivery order.
+     */
+    private fun mtLoop(finalsOnly: Boolean) {
         while (running && !failed) {
             // a retranslation the check thread waits on goes first; it is part of a final already counted
-            val req = synchronized(lock) { retryQueue.pollFirst() }
+            val req = if (finalsOnly) synchronized(lock) { retryQueue.pollFirst() } else null
             if (req != null) {
                 try {
                     val t0 = clock()
@@ -717,7 +747,7 @@ class Pipeline(
                 } finally { req.done.countDown() }
                 continue
             }
-            val j = take(mtQueue) { it.q.job.isFinal } ?: continue
+            val j = takeMatching(mtQueue, { it.q.job.isFinal == finalsOnly }, { it.q.job.isFinal }) ?: continue
             if (!j.q.job.isFinal && skipDisplayDraft()) continue
             if (!j.q.job.isFinal) synchronized(lock) { sentDraft[j.q.job.segmentId] = j.ja }
             val job = j.q.job
