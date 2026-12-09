@@ -85,9 +85,9 @@ class PipelineTest {
         assertTrue(done.await(3, TimeUnit.SECONDS))
         p.stop(); p.awaitStopped()
         val names = events.mapNotNull { it["ev"] as? String }.toSet()
-        for (name in listOf("pipeline_submit", "asr_start", "asr_done", "mt_enqueue",
+        for (name in listOf("pipeline_submit", "asr_start", "asr", "mt_enqueue",
             "mt_start", "mt_worker_end", "mt_result", "mt")) assertTrue("missing $name in $names", name in names)
-        val asr = events.single { it["ev"] == "asr_done" }
+        val asr = events.single { it["ev"] == "asr" }
         assertTrue((asr["duration_ms"] as Number).toLong() >= 0)
         assertTrue((asr["result_chars"] as Number).toInt() > 0)
         val mt = events.single { it["ev"] == "mt_result" }
