@@ -553,8 +553,8 @@ class PipelineTest {
         assertTrue(p.submit(job(1, 1, true, 16_000)))  // 1 s
         assertTrue(p.submit(job(2, 1, true, 16_000)))  // 2 s
         assertTrue(p.submit(job(3, 1, true, 32_000)))  // 4 s → overloaded (accepted, then flag)
-        assertTrue(p.submit(job(4, 1, true, 16_000)))   // bounded 1 s final tail is still accepted
-        assertFalse(p.submit(job(5, 1, true, 64_000)))  // beyond the 5 s reserve is refused
+        assertTrue(p.submit(job(4, 1, true, 29 * 16_000))) // the bounded 30 s final tail fills the reserve
+        assertFalse(p.submit(job(5, 1, true, 16))) // one more millisecond is beyond the reserve
         assertEquals(1, overloads.get())
         p.stop(); p.awaitStopped()
     }
@@ -569,9 +569,9 @@ class PipelineTest {
         assertTrue(p.submitRecognizedText("第二句", true, 102, 1, monoMs(), 2_000)) // crosses the 3 s limit
         assertEquals(1, overloads.get())
         // The Gemini callback for the already-heard tail may arrive while stopCapture is unwinding.
-        assertTrue(p.submitRecognizedText("收尾句", true, 103, 1, monoMs(), 2_000))
-        // The reserve is capped at 5 s, so a large stream of late callbacks cannot grow the queue indefinitely.
-        assertFalse(p.submitRecognizedText("超出缓存", true, 104, 1, monoMs(), 3_000))
+        assertTrue(p.submitRecognizedText("收尾句", true, 103, 1, monoMs(), 29_000))
+        // The reserve is capped at 30 s, so late callbacks cannot grow the queue indefinitely.
+        assertFalse(p.submitRecognizedText("超出缓存", true, 104, 1, monoMs(), 1_000))
         assertEquals("overload callback fires once", 1, overloads.get())
         p.drainFinals(0)
         assertFalse("drain closes the reserve", p.submitRecognizedText("drain 后", true, 105, 1, monoMs(), 1_000))
