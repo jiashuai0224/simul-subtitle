@@ -711,29 +711,17 @@ class Pipeline(
     }
 
     /**
-     * Retry a final on HTTP 429 without dropping it or allowing later drafts to compete for the provider quota.
-     * The single final worker waits here, preserving final delivery order. Retry-After is honored up to five minutes;
-     * when absent/unreadable, use a 60 s fallback. Three attempts total prevent an endless retry loop.
+     * A final is attempted once. The session wraps BYOK in [RateLimitFallbackMt], which switches to the
+     * keyless backup immediately on a primary 429. Sleeping here would hold the only final worker for Retry-After
+     * (often 60 seconds), delaying every later caption; if an unwrapped 429 reaches here, surface it immediately.
      */
     private fun translateFinalWith429Retry(j: MtJob, previous: List<String>): MtResult? {
-        var attempt = 1
-        while (running && !failed) {
-            val result = translateAttempt(j, previous, attempt)
-            if (result?.http != 429 || result.engine == GoogleTranslateMt.ENGINE || attempt >= MAX_FINAL_429_ATTEMPTS || !running) return result
-            val limited = result ?: return null
-            val seconds = Jev.retrySeconds(limited.retryAfter, System.currentTimeMillis())
-            val requestedMs = seconds?.let {
-                if (it > Long.MAX_VALUE / 1000) Long.MAX_VALUE else it * 1000
-            } ?: FINAL_429_FALLBACK_MS
-            val delayMs = requestedMs.coerceAtMost(MAX_FINAL_429_WAIT_MS)
-            log(mapOf("ev" to "mt_429_retry_scheduled", "seg" to j.q.job.segmentId,
-                "rev" to j.q.job.revision, "attempt" to attempt, "next_attempt" to attempt + 1,
-                "retry_after_present" to (limited.retryAfter != null), "delay_ms" to delayMs))
-            if (delayMs > 0) Thread.sleep(delayMs)
-            if (!running) return result
-            attempt++
+        val result = translateAttempt(j, previous, 1)
+        if (result?.http == 429 && result.engine != GoogleTranslateMt.ENGINE) {
+            log(mapOf("ev" to "mt_429_nonblocking", "seg" to j.q.job.segmentId,
+                "rev" to j.q.job.revision, "fallback_wrapped" to false))
         }
-        return null
+        return result
     }
 
     private class LastMt(val seg: Long, val rev: Int, val prompt: String, val result: MtResult, val setup: Int)
@@ -974,13 +962,7 @@ class Pipeline(
          * thread and its queue already drop superseded drafts when it is busy, while a time gate would only make an
          * idle translator wait. Finals are never skipped.
          */
-        const val DRAFT_MIN_NEW_CHARS = 5
-        /** Maximum real translation requests for one final after rate limiting (initial + two retries). */
-        const val MAX_FINAL_429_ATTEMPTS = 3
-        /** Missing/unreadable Retry-After: wait one minute before trying again. */
-        const val FINAL_429_FALLBACK_MS = 60_000L
-        /** Do not let a malformed or extreme Retry-After stall the session for more than five minutes per retry. */
-        const val MAX_FINAL_429_WAIT_MS = 5 * 60_000L
+        const val DRAFT_MIN_NEW_CHARS = 7
         /** finished sentences given to the translator as context (the prompt's 【前文】): default, and the most offered */
         const val PREVIOUS_SENTENCES = 2
         const val MAX_PREVIOUS_SENTENCES = 5
