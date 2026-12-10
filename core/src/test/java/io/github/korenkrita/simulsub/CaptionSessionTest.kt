@@ -11,6 +11,7 @@ import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** The session on the phone and the desktop, with a fake platform: how it shows captions and how it ends. */
@@ -92,6 +93,27 @@ class CaptionSessionTest {
      * Audio: [speech] s of a tone between half a second of silence before and two after, then [end] (null: the
      * source never ends by itself and waits for cancel). Read as fast as the session takes it.
      */
+    private class FakeLiveAsr : LiveAsr {
+        lateinit var listener: LiveAsr.Listener
+        val audioSent = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        private val emitted = AtomicBoolean(false)
+        @Volatile var closed = false
+        override fun start() { listener.onStatus("Gemini 已就绪") }
+        override fun sendAudio(frame: FloatArray) {
+            if (frame.any { kotlin.math.abs(it) > 0.01f }) {
+                audioSent.countDown()
+                if (emitted.compareAndSet(false, true)) listener.onInterim("云端临时识别")
+            }
+        }
+        override fun finish() {
+            listener.onTurnComplete()
+            finished.countDown()
+            close()
+        }
+        override fun close() { closed = true }
+    }
+
     private class FakeAudio(speech: Float, private val end: String?, private val endsByItself: Boolean = true,
                             utterances: Int = 1) : AudioSource {
         private val one = ((0.5f + speech + 2f) * 16_000).toInt()
@@ -126,7 +148,8 @@ class CaptionSessionTest {
                                  /** a recognition of speech waits for this (not interruptible, as a native call) */
                                  val asrGate: CountDownLatch? = null,
                                  /** opened instead of [audio] */
-                                 val source: AudioSource? = null) : SessionHost {
+                                 val source: AudioSource? = null,
+                                 val liveAsr: FakeLiveAsr? = null) : SessionHost {
         init { hosts += this }
         private val ui = Executors.newSingleThreadScheduledExecutor()
         fun shutdown() = ui.shutdownNow()
@@ -161,6 +184,8 @@ class CaptionSessionTest {
                 }
             }
             override fun vadProb(frame: FloatArray) = if (frame.any { kotlin.math.abs(it) > 0.01f }) 0.95f else 0.02f
+            override fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? =
+                liveAsr?.also { it.listener = listener }
             override fun release() = released.countDown()
         }
         override fun openAudio(log: SessionLog?) = source ?: audio
@@ -253,6 +278,21 @@ class CaptionSessionTest {
         a.sentence(1, "テスト", "译文"); a.close()
         assertFalse(Transcript.delete(b.file)); assertTrue(Transcript.delete(a.file))
         b.close()
+    }
+
+    @Test
+    fun manualStopFlushesTheCurrentGeminiInterimBeforeThePipelineIsDrained() {
+        val live = FakeLiveAsr()
+        val host = FakeHost(FakeAudio(1.5f, null, endsByItself = false), liveAsr = live)
+        val session = CaptionSession(host)
+        host.post { session.start() }
+        assertTrue("Gemini did not receive speech audio", live.audioSent.await(10, TimeUnit.SECONDS))
+        host.post { session.stop() }
+        assertTrue("Gemini interim was not finalized on stop", live.finished.await(10, TimeUnit.SECONDS))
+        assertTrue(host.released.await(10, TimeUnit.SECONDS))
+        host.settle()
+        assertTrue(host.lines.toString(), host.lines.any { it.isFinal && it.ja == "云端临时识别" && it.zh == "译文" })
+        assertTrue(live.closed)
     }
 
     @Test
