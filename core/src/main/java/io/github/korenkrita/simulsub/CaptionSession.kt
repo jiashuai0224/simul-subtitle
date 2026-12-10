@@ -797,6 +797,12 @@ class CaptionSession(private val host: SessionHost) {
                 }
             }
             if (stopping || overloaded) {
+                // Send the final partial 100 ms PCM frame before closing the cloud stream; otherwise stop/overload
+                // could discard the tail that has not filled a complete chunk yet.
+                if (liveClient != null && !localFallback.get() && geminiChunkUsed > 0) {
+                    runCatching { liveClient.sendAudio(geminiChunk.copyOf(geminiChunkUsed)) }
+                    geminiChunkUsed = 0
+                }
                 // Do not discard the current local utterance when stop/overload interrupts the read loop.
                 // Streaming Gemini is finalized separately by LiveAsr.finish() in the finally block.
                 seg.flush()
