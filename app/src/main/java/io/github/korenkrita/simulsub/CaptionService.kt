@@ -106,7 +106,9 @@ class CaptionService : Service(), SessionHost {
         val selectedAsr: Asr = if (cloudAsr == null) localAsr else object : Asr {
             override fun recognize(samples: FloatArray): String {
                 return runCatching { cloudAsr.recognize(samples) }
-                    .getOrElse { Log.w(TAG, "Gemini ASR failed; using local ASR", it); localAsr.recognize(samples) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: localAsr.recognize(samples)
             }
             override fun recognizeTimed(samples: FloatArray): Recognition =
                 Recognition(recognize(samples), null)
