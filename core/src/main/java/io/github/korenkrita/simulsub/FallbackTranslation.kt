@@ -122,7 +122,7 @@ class RateLimitFallbackMt(
     private val wallClock: () -> Long = System::currentTimeMillis,
     private val onEvent: (Map<String, Any?>) -> Unit = {},
 ) : Mt {
-    private val lock = java.lang.Object()
+    private val lock = Object()
     private var cooldownUntil = 0L
     private var probeInFlight = false
     private var announcedFallback = false
@@ -157,7 +157,7 @@ class RateLimitFallbackMt(
 
         var recovered = false
         var delayMs = 0L
-        synchronized(lock) {
+        synchronized<Unit>(lock) {
             probeInFlight = false
             when {
                 primaryResult?.http == 429 -> {
