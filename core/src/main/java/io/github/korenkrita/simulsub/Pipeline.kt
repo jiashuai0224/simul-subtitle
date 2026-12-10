@@ -1182,6 +1182,8 @@ class Pipeline(
 class CaptionBoard(private var minFinals: Int = DEFAULT_SENTENCES, private var maxChars: Int = DEFAULT_CHARS) {
     private val finals = ArrayDeque<Caption>()
     private var draft: Caption? = null
+    /** Draft revisions explicitly retracted by the streaming recognizer; late MT results at/below them stay hidden. */
+    private val clearedDraftRevision = HashMap<Long, Int>()
     /** newest final ever accepted: a removed sentence must not come back */
     private var lastFinal = Long.MIN_VALUE
 
@@ -1190,8 +1192,10 @@ class CaptionBoard(private var minFinals: Int = DEFAULT_SENTENCES, private var m
     fun accept(c: Caption): Boolean {
         // a segment at or before the newest final is done: no second final, no late draft, also after it was trimmed
         if (c.segmentId <= lastFinal) return false
+        if (!c.isFinal && c.revision <= (clearedDraftRevision[c.segmentId] ?: Int.MIN_VALUE)) return false
         val d = draft
         if (c.isFinal) {
+            clearedDraftRevision.remove(c.segmentId)
             if (d != null && d.segmentId <= c.segmentId) draft = null
             lastFinal = c.segmentId
             if (c.zh.isEmpty()) return d != null && draft == null
@@ -1224,8 +1228,13 @@ class CaptionBoard(private var minFinals: Int = DEFAULT_SENTENCES, private var m
      * @return true only when that exact segment's draft was present and removed.
      */
     @Synchronized
-    fun clearDraft(segmentId: Long): Boolean {
-        if (draft?.segmentId != segmentId) return false
+    fun clearDraft(segmentId: Long, revision: Int): Boolean {
+        clearedDraftRevision[segmentId] = maxOf(clearedDraftRevision[segmentId] ?: Int.MIN_VALUE, revision)
+        if (clearedDraftRevision.size > 64) {
+            clearedDraftRevision.keys.removeIf { it < segmentId - 32 }
+        }
+        val current = draft
+        if (current?.segmentId != segmentId || current.revision > revision) return false
         draft = null
         return true
     }
