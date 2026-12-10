@@ -532,8 +532,9 @@ class PipelineTest {
         assertTrue(p.submit(job(1, 1, true, 16_000)))  // 1 s
         assertTrue(p.submit(job(2, 1, true, 16_000)))  // 2 s
         assertTrue(p.submit(job(3, 1, true, 32_000)))  // 4 s → overloaded (accepted, then flag)
-        assertFalse(p.submit(job(4, 1, true, 16_000)))
-        assertTrue(overloads.get() >= 1)
+        assertTrue(p.submit(job(4, 1, true, 16_000)))   // bounded 1 s final tail is still accepted
+        assertFalse(p.submit(job(5, 1, true, 64_000)))  // beyond the 5 s reserve is refused
+        assertEquals(1, overloads.get())
         p.stop(); p.awaitStopped()
     }
 
