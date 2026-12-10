@@ -816,8 +816,11 @@ class Pipeline(
             if (!job.isFinal && translatable) {
                 // A draft is disposable; once a final is queued or being delivered, do not start another
                 // network request that can compete with it for the same provider quota.
-                val finalBacklog = synchronized(lock) { pendingFinals() + inFlightFinals }
+                var finalBacklog = 0
                 val allowed = synchronized(lock) {
+                    // Check the final queue and reserve the draft slot under the same lock used by submit/take.
+                    // Otherwise a final could arrive between the check and the reservation.
+                    finalBacklog = pendingFinals() + inFlightFinals
                     if (retryInProgress || retryQueue.isNotEmpty() || finalBacklog > 0) false
                     else { draftTranslationInFlight = true; true }
                 }
