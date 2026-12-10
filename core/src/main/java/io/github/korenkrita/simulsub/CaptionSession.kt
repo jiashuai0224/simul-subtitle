@@ -490,23 +490,27 @@ class CaptionSession(private val host: SessionHost) {
             exec.execute(rebuild) // a change made since the first snapshot only bumped the version
             try {
                 val lost = capture(pl, m, sl)
-                if (failed && !stopping) keepOverlay = true
-                else if (lost != null && !stopping) {
-                    // what was already heard is still translated and shown, with the reason the capture ended
-                    pl.drainFinals(DRAIN_TIMEOUT_MS)
-                    // (a worker that failed during the drain keeps its own message)
-                    if (!stopping && !failed) setStatus("$lost。${host.endHint}后可以重新开始。")
-                    keepOverlay = true
-                }
-                if (overloaded && !stopping) {
-                    // Drain is bounded; afterwards it waits for in-progress native calls to return (cancelled, but
-                    // not interruptible), so the count is final and nothing is delivered later.
-                    val left = pl.drainFinals(DRAIN_TIMEOUT_MS)
-                    val dev = host.deviceWord
-                    if (!stopping && !failed) setStatus(if (left == 0) "⚠ ${dev}处理跟不上，已停止采集；已收到的句子都已翻译。${host.endHint}。"
-                                                        else "⚠ ${dev}处理跟不上，已停止采集；还有 $left 句未翻译被放弃。${host.endHint}。")
-                    keepOverlay = true // models are released below; the captions stay until the user stops
-                }
+                if (!failed) {
+                    // Stop/EOF/overload all close the input side first, then drain accepted finals. A manual stop
+                    // gets a shorter wait; overload and capture errors get the longer recovery window.
+                    val timeout = if (stopping) STOP_DRAIN_TIMEOUT_MS else DRAIN_TIMEOUT_MS
+                    val left = pl.drainFinals(timeout)
+                    if (lost != null && !stopping && !failed) {
+                        if (left == 0) setStatus("$lost。已听到的句子已处理。${host.endHint}后可以重新开始。")
+                        else setStatus("$lost。还有 $left 句未翻译完成。${host.endHint}后可以重新开始。")
+                        keepOverlay = true
+                    }
+                    if (overloaded && !stopping && !failed) {
+                        val dev = host.deviceWord
+                        setStatus(if (left == 0) "⚠ ${dev}处理跟不上，已停止采集；已收到的句子都已翻译。${host.endHint}。"
+                                  else "⚠ ${dev}处理跟不上，已停止采集；还有 $left 句未翻译被放弃。${host.endHint}。")
+                        keepOverlay = true
+                    }
+                    if (lost == null && !overloaded && !stopping && left > 0 && !failed) {
+                        setStatus("⚠ 音频已结束；还有 $left 句未翻译完成。${host.endHint}后可以重新开始。")
+                        keepOverlay = true
+                    }
+                } else if (!stopping) keepOverlay = true
             } finally {
                 // No new setup or probe from here on (closed under the lock both check), then end the rebuild worker:
                 // it is either in a probe (cancelled now, returns within the request's cancel) or in quick local work,
@@ -786,7 +790,12 @@ class CaptionSession(private val host: SessionHost) {
                     statSq = 0.0; statN = 0; statMaxP = 0f
                 }
             }
-            if (stopping || overloaded) return null
+            if (stopping || overloaded) {
+                // Do not discard the current local utterance when stop/overload interrupts the read loop.
+                // Streaming Gemini is finalized separately by LiveAsr.finish() in the finally block.
+                seg.flush()
+                return null
+            }
             // a worker failed: the audio was ended for it; its end goes to the log (the message is the worker's)
             if (failed) { src.endReason(); return null }
             if (liveClient != null && geminiChunkUsed > 0) runCatching { liveClient.sendAudio(geminiChunk.copyOf(geminiChunkUsed)) }
@@ -912,7 +921,8 @@ class CaptionSession(private val host: SessionHost) {
         activeJudge = null // stops watching its service
         // Only flags and request cancels (the session thread detaches the pipeline under the same lock before
         // freeing), and the audio's cancel, which the capture loop sees as its end.
-        synchronized(cancelLock) { probing?.cancel(); pipeline?.stop(); audio?.cancel() }
+        // Keep the pipeline alive until the capture thread flushes its final segment and drains accepted finals.
+        synchronized(cancelLock) { probing?.cancel(); audio?.cancel() }
     }
 
     /**
@@ -963,6 +973,7 @@ class CaptionSession(private val host: SessionHost) {
         // cores; not measured on a phone.
         private const val ASR_THREADS = 4
         private const val DRAIN_TIMEOUT_MS = 60_000L
+        private const val STOP_DRAIN_TIMEOUT_MS = 15_000L
         /** How long after a sentence-end candidate to wait for Jev before finalizing (ASR ~0.1 s + Jev p90 ~0.7 s). */
         private const val JEV_WAIT_MS = 1_000
         /** Jev on: a pause is recognized and asked about after this much silence, cut at 400 ms as before. Replayed
