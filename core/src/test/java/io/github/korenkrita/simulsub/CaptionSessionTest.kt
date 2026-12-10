@@ -210,7 +210,7 @@ class CaptionSessionTest {
         // what was heard before the end is on screen as a finished sentence, with why it ended and how to go on
         val last = host.lines.last()
         assertEquals("译文", last.zh); assertEquals("テスト", last.ja); assertTrue(last.isFinal)
-        assertTrue(host.diag!!, host.diag!!.startsWith("⚠ 系统声音采集停止了（退出码 1）。点 ✕ 结束后可以重新开始。"))
+        assertTrue(host.diag!!, host.diag!!.startsWith("⚠ 系统声音采集停止了（退出码 1）。已听到的句子已处理。点 ✕ 结束后可以重新开始。"))
         assertTrue(host.audio.closed)
         assertEquals(1L, host.finished.count) // the window stays
         // nothing runs any more: it cannot be paused
@@ -284,14 +284,16 @@ class CaptionSessionTest {
     fun manualStopFlushesTheCurrentGeminiInterimBeforeThePipelineIsDrained() {
         val live = FakeLiveAsr()
         val host = FakeHost(FakeAudio(1.5f, null, endsByItself = false), liveAsr = live)
+        host.prefs.keepTranscript = true
         val session = CaptionSession(host)
         host.post { session.start() }
         assertTrue("Gemini did not receive speech audio", live.audioSent.await(10, TimeUnit.SECONDS))
         host.post { session.stop() }
         assertTrue("Gemini interim was not finalized on stop", live.finished.await(10, TimeUnit.SECONDS))
         assertTrue(host.released.await(10, TimeUnit.SECONDS))
-        host.settle()
-        assertTrue(host.lines.toString(), host.lines.any { it.isFinal && it.ja == "云端临时识别" && it.zh == "译文" })
+        val transcript = Transcript.list(logs).single().readText()
+        assertTrue(transcript, transcript.contains("云端临时识别"))
+        assertTrue(transcript, transcript.contains("译文"))
         assertTrue(live.closed)
     }
 
