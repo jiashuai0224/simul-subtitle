@@ -606,6 +606,12 @@ class CaptionSession(private val host: SessionHost) {
                     }
                 }
             }
+            fun appendLiveDelta(previous: String, next: String): String {
+                if (previous.isEmpty()) return next
+                if (next.isEmpty()) return previous
+                fun latinWord(ch: Char) = ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9'
+                return previous + (if (latinWord(previous.last()) && latinWord(next.first())) " " else "") + next
+            }
             var liveSegmentId = 0L
             var liveRevision = 0
             var liveInterim = ""
@@ -626,7 +632,7 @@ class CaptionSession(private val host: SessionHost) {
                             if (liveFinalRejected) {
                                 // Gemini sends only the unconfirmed tail after a committed prefix. Keep it
                                 // attached to the rejected final instead of replacing that final with the tail.
-                                liveInterim += text.trim()
+                                liveInterim = appendLiveDelta(liveInterim, text.trim())
                                 liveRevision++
                                 return@synchronized
                             }
@@ -647,7 +653,7 @@ class CaptionSession(private val host: SessionHost) {
                                 // uninterrupted speaker no longer has to wait for turnComplete to see translation.
                                 val segment = liveSegmentId
                                 val revision = liveRevision
-                                val finalText = if (liveFinalRejected) liveInterim + part else part
+                                val finalText = if (liveFinalRejected) appendLiveDelta(liveInterim, part) else part
                                 val accepted = pl.submitRecognizedText(finalText, true, segment, revision,
                                     liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveAudioEstimated)
                                 if (accepted) {
