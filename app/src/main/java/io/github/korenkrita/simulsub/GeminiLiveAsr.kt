@@ -39,7 +39,7 @@ class GeminiLiveAsr(
     @Volatile private var reconnectPending = false
     private var reconnectAttempts = 0
     @Volatile private var setupTimeout: ScheduledFuture<*>? = null
-    private var lastFinalSnapshot = ""
+    private val finalTracker = TranscriptDeltaTracker()
     /** Confirmed text already committed during this server turn; interim snapshots may repeat this prefix. */
     private var finalCommittedPrefix = ""
     private var lastInterimSnapshot = ""
@@ -232,7 +232,7 @@ class GeminiLiveAsr(
             val final = content.optJSONObject("inputTranscription")?.optString("text").orEmpty().trim()
             var deliveredFinal = false
             if (final.isNotEmpty()) {
-                val delta = extractNewFinal(final)
+                val delta = finalTracker.acceptFinal(final)
                 if (delta.isNotEmpty()) {
                     finalCommittedPrefix = appendTranscript(finalCommittedPrefix, delta)
                     listener.onFinal(delta)
@@ -249,7 +249,7 @@ class GeminiLiveAsr(
             }
             if (content.optBoolean("turnComplete")) {
                 listener.onTurnComplete()
-                lastFinalSnapshot = ""
+                finalTracker.reset()
                 finalCommittedPrefix = ""
                 lastInterimSnapshot = ""
                 listener.onInterim("")
@@ -259,33 +259,10 @@ class GeminiLiveAsr(
         }
     }
 
-    /** Gemini may send cumulative snapshots. Ignore duplicate/regressive snapshots; keep genuine repeated speech. */
-    @Synchronized private fun extractNewFinal(snapshot: String): String {
-        val current = snapshot.trim()
-        val previous = lastFinalSnapshot.trim()
-        if (previous.isEmpty()) { lastFinalSnapshot = current; return current }
-        val p = normalize(previous)
-        val c = normalize(current)
-        if (c.isEmpty() || p.isEmpty()) { lastFinalSnapshot = current; return current }
-        if (c == p || p.startsWith(c)) return ""
-        var common = 0
-        while (common < p.length && common < c.length && p[common] == c[common]) common++
-        val threshold = maxOf(8, (p.length * 0.65f).toInt())
-        if (common < threshold) { lastFinalSnapshot = current; return current }
-        lastFinalSnapshot = current
-        var i = 0
-        var count = 0
-        while (i < current.length && count < common) {
-            if (current[i].isLetterOrDigit()) count++
-            i++
-        }
-        return current.substring(i).trim()
-    }
-
     private fun normalize(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
     private fun resetTranscriptState() {
-        lastFinalSnapshot = ""
+        finalTracker.reset()
         finalCommittedPrefix = ""
         lastInterimSnapshot = ""
     }
