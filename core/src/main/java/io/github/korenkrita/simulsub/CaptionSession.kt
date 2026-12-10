@@ -551,6 +551,7 @@ class CaptionSession(private val host: SessionHost) {
             if (stopping) { src.close(); return null } // stop came while it opened: it found nothing to cancel
             audio = src
         }
+        var liveForClose: LiveAsr? = null
         try {
             // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
             // now cuts at 5 s rather than 7 s, reducing the worst-case wait during continuous speech.
@@ -568,7 +569,7 @@ class CaptionSession(private val host: SessionHost) {
             val liveFinal = StringBuilder()
             var liveAudioEndAt = 0L
             var liveAudioSamples = 0L
-            val live = runCatching {
+            val liveClient = runCatching {
                 models.createLiveAsr(object : LiveAsr.Listener {
                     override fun onInterim(text: String) {
                         if (text.isBlank()) return
@@ -613,10 +614,11 @@ class CaptionSession(private val host: SessionHost) {
                 host.logWarn("Gemini Live ASR init failed; using local ASR", it)
                 setStatus("⚠ Gemini 初始化失败，使用本地 ReazonSpeech：${it.message}")
             }.getOrNull()
-            if (live != null) {
+            liveForClose = liveClient
+            if (liveClient != null) {
                 // Stay on the local recognizer until the server confirms setupComplete; otherwise the initial
                 // WebSocket handshake can silently discard the first words.
-                runCatching { live.start() }.onFailure {
+                runCatching { liveClient.start() }.onFailure {
                     fallbackLocked.set(true)
                     localFallback.set(true)
                     host.logWarn("Gemini Live ASR start failed; using local ASR", it)
@@ -662,7 +664,7 @@ class CaptionSession(private val host: SessionHost) {
                     liveAudioSamples += f.size
                 }
                 seg.accept(f, prob, capturedAt, estimated = !hal)
-                if (live != null) {
+                if (liveClient != null) {
                     var offset = 0
                     while (offset < f.size) {
                         val n = minOf(geminiChunk.size - geminiChunkUsed, f.size - offset)
@@ -670,7 +672,7 @@ class CaptionSession(private val host: SessionHost) {
                         geminiChunkUsed += n
                         offset += n
                         if (geminiChunkUsed == geminiChunk.size) {
-                            runCatching { live.sendAudio(geminiChunk.copyOf()) }.onFailure {
+                            runCatching { liveClient.sendAudio(geminiChunk.copyOf()) }.onFailure {
                                 fallbackLocked.set(true)
                                 localFallback.set(true)
                                 host.logWarn("Gemini audio send failed; using local ASR", it)
@@ -692,11 +694,11 @@ class CaptionSession(private val host: SessionHost) {
             if (stopping || overloaded) return null
             // a worker failed: the audio was ended for it; its end goes to the log (the message is the worker's)
             if (failed) { src.endReason(); return null }
-            if (live != null && geminiChunkUsed > 0) runCatching { live.sendAudio(geminiChunk.copyOf(geminiChunkUsed)) }
+            if (liveClient != null && geminiChunkUsed > 0) runCatching { liveClient.sendAudio(geminiChunk.copyOf(geminiChunkUsed)) }
             seg.flush()
             return src.endReason()
         } finally {
-            runCatching { live?.close() }
+            runCatching { liveForClose?.close() }
             synchronized(cancelLock) { audio = null }
             src.close()
         }
