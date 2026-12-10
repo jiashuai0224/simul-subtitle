@@ -96,11 +96,29 @@ class CaptionService : Service(), SessionHost {
 
     override fun loadModels(asrThreads: Int): SpeechModels {
         val vad = SileroProb(assets)
-        val asr = runCatching { SherpaAsr(assets, asrThreads) }.getOrElse { vad.release(); throw it }
+        val localAsr = runCatching { SherpaAsr(assets, asrThreads) }.getOrElse { vad.release(); throw it }
+        // Reuse the already encrypted Google AI Studio key only when the configured MT endpoint is Google's.
+        // The local recognizer remains loaded and is the automatic fallback for any cloud error or timeout.
+        val googleService = prefs.byokService()?.takeIf {
+            it.url.contains("generativelanguage.googleapis.com", ignoreCase = true) && it.key.isNotBlank()
+        }
+        val cloudAsr = googleService?.let { runCatching { GeminiLiveAsr(it.key) }.getOrNull() }
+        val selectedAsr: Asr = if (cloudAsr == null) localAsr else object : Asr {
+            override fun recognize(samples: FloatArray): String {
+                return runCatching { cloudAsr.recognize(samples) }
+                    .getOrElse { Log.w(TAG, "Gemini ASR failed; using local ASR", it); localAsr.recognize(samples) }
+            }
+            override fun recognizeTimed(samples: FloatArray): Recognition =
+                Recognition(recognize(samples), null)
+        }
         return object : SpeechModels {
-            override val asr: Asr = asr
+            override val asr: Asr = selectedAsr
             override fun vadProb(frame: FloatArray) = vad.prob(frame)
-            override fun release() { asr.release(); vad.release() }
+            override fun release() {
+                cloudAsr?.close()
+                localAsr.release()
+                vad.release()
+            }
         }
     }
 
