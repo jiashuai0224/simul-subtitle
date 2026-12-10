@@ -8,6 +8,7 @@ on:
       - feature/google-translate-429-fallback
       - feature/live-latency-accuracy-v2
       - feature/tklivetrans-asr-models
+      - fix/gemini-live-audio-continuity
   workflow_dispatch:
 
 jobs:
