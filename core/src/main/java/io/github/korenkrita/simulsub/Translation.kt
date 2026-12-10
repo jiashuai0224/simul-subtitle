@@ -541,15 +541,14 @@ class ByokTranslator(
     private val service: ByokService,
     private val system: String,
     private val variant: ThinkingOff?,
-    // Gemini can be slow to begin streaming on mobile networks. Give it 12 s to produce the first
-    // actual translation token and 30 s for the complete stream. Other providers keep existing limits.
+    // The live-caption log showed a no-token Gemini socket timeout at ~10 s, blocking every later final.
+    // Normal first-token latency is well below 1 s; cap the no-token wait at the same 5 s used by other providers.
+    // Keep a longer overall deadline for streams that have already started producing useful text.
     private val deadlineMs: Long = if (runCatching {
         java.net.URI(service.url).host.equals("generativelanguage.googleapis.com", ignoreCase = true)
     }.getOrDefault(false)) 30_000 else 8_000,
     private val maxTokens: Int = mtMaxTokens(Target.ZH),
-    private val firstContentMs: Long = if (runCatching {
-        java.net.URI(service.url).host.equals("generativelanguage.googleapis.com", ignoreCase = true)
-    }.getOrDefault(false)) 12_000 else FIRST_CONTENT_MS,
+    private val firstContentMs: Long = FIRST_CONTENT_MS,
 ) : Mt {
     private val calls = Calls(deadlineMs)
     private val url = service.url
