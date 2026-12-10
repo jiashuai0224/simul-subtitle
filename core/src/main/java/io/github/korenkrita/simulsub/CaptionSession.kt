@@ -622,6 +622,7 @@ class CaptionSession(private val host: SessionHost) {
                     }
                     override fun onError(message: String) {
                         if (localFallback.compareAndSet(false, true)) {
+                            runCatching { liveForClose?.close() }
                             flushLocalCache()
                             setStatus("⚠ 云端识别暂不可用，已切换本地识别：$message")
                         } else setStatus("⚠ 云端识别连接失败，使用本地识别：$message")
@@ -698,6 +699,7 @@ class CaptionSession(private val host: SessionHost) {
             if (liveClient != null && localFallback.get()) flushLocalCache()
             return src.endReason()
         } finally {
+            runCatching { liveForClose?.finish() }
             runCatching { liveForClose?.close() }
             synchronized(cancelLock) { audio = null }
             src.close()
