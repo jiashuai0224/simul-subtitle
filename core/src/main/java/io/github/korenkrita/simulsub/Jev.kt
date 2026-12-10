@@ -324,7 +324,7 @@ class Jev(
             // the backslash in "\uXXXX" literal; only the hexadecimal digits are case-insensitive.
             val alt = secret.toList().joinToString("") { c ->
                 val literal = Regex.escape(c.toString())
-                val unicode = "(?i:\${Regex.escape("\\u%04x".format(c.code))})"
+                val unicode = "(?i:${Regex.escape("\\u%04x".format(c.code))})"
                 val shortEscape = when (c) {
                     '"' -> Regex.escape("\\\"")
                     '\\' -> Regex.escape("\\\\")
@@ -332,7 +332,7 @@ class Jev(
                     else -> null
                 }
                 val choices = listOfNotNull(literal, unicode, shortEscape)
-                "(?:\${choices.joinToString("|")})"
+                "(?:${choices.joinToString("|")})"
             }
             return body.replace(Regex(alt), "***")
         }
