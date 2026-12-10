@@ -59,15 +59,15 @@ class GeminiLiveAsr(
             bytes[i * 2] = sample.toByte()
             bytes[i * 2 + 1] = (sample shr 8).toByte()
         }
-        val ws = socket
-        if (!ready || ws == null) {
-            synchronized(audioLock) {
+        synchronized(audioLock) {
+            val ws = socket
+            if (!ready || ws == null) {
                 while (pendingAudio.size >= MAX_BUFFERED_CHUNKS) pendingAudio.removeFirst()
                 pendingAudio.addLast(bytes)
+                return
             }
-            return
+            if (!sendPcm(ws, bytes)) listener.onError("Gemini 音频发送失败")
         }
-        if (!sendPcm(ws, bytes)) listener.onError("Gemini 音频发送失败")
     }
 
     private fun sendPcm(ws: WebSocket, bytes: ByteArray): Boolean {
@@ -140,16 +140,13 @@ class GeminiLiveAsr(
                 return
             }
             if (root.has("setupComplete")) {
-                ready = true
-                val buffered = synchronized(audioLock) {
-                    ArrayList<ByteArray>(pendingAudio.size).also { out ->
-                        while (pendingAudio.isNotEmpty()) out.add(pendingAudio.removeFirst())
-                    }
-                }
-                for (chunk in buffered) {
-                    if (!sendPcm(source, chunk)) {
-                        listener.onError("Gemini 音频发送失败")
-                        break
+                synchronized(audioLock) {
+                    ready = true
+                    while (pendingAudio.isNotEmpty()) {
+                        if (!sendPcm(source, pendingAudio.removeFirst())) {
+                            listener.onError("Gemini 音频发送失败")
+                            break
+                        }
                     }
                 }
                 listener.onStatus("Gemini Live 语音识别已就绪")

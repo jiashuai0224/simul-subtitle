@@ -1,5 +1,5 @@
 name: Android Gemini build
-# Validate the live latency and translation accuracy tuning branch.
+# Build and test the Gemini Live ASR integration branch.
 on:
   push:
     branches:

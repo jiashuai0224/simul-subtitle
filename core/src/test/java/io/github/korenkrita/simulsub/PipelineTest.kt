@@ -97,6 +97,27 @@ class PipelineTest {
     }
 
     @Test
+    fun streamingRecognizedTextUsesTheExistingTranslationAndCaptionPath() {
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(1)
+        val events = Collections.synchronizedList(ArrayList<Map<String, Any?>>())
+        val p = Pipeline(FakeAsr(), FakeMt(1), {
+            out.add(it)
+            if (it.isFinal) done.countDown()
+        }, log = { events.add(it) }, judgeEnds = false)
+        p.start()
+        assertTrue(p.submitRecognizedText("主播已经开始说话了", true, 901, 1, monoMs(), 1_850))
+        assertTrue("streamed final was not translated", done.await(3, TimeUnit.SECONDS))
+        p.stop(); p.awaitStopped()
+        val final = out.single { it.isFinal }
+        assertEquals(901L, final.segmentId)
+        assertEquals("主播已经开始说话了", final.ja)
+        assertEquals(1_850L, final.timing.audioMs)
+        assertTrue(events.any { it["ev"] == "stream_asr_submit" && it["final"] == true })
+        assertTrue("streaming text must bypass offline ASR", events.none { it["ev"] == "asr_start" })
+    }
+
+    @Test
     fun aFinalSurfacesAnUnwrapped429ImmediatelyInsteadOfSleepingForRetryAfter() {
         val calls = AtomicInteger(0)
         val events = Collections.synchronizedList(ArrayList<Map<String, Any?>>())
