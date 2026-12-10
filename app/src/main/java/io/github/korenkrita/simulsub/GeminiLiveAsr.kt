@@ -1,0 +1,222 @@
+package io.github.korenkrita.simulsub
+
+import android.util.Base64
+import android.util.Log
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.Closeable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Gemini Live speech-to-text transport. It owns only the cloud recognition socket:
+ * audio capture, segmentation, translation and caption history remain in SimulSub.
+ */
+class GeminiLiveAsr(
+    private val apiKey: String,
+    private val model: String = DEFAULT_MODEL,
+    private val listener: Listener,
+) : Closeable {
+    interface Listener {
+        /** Rolling hypothesis for the live preview only; never persist this as a final sentence. */
+        fun onInterim(text: String)
+        /** Confirmed transcription from Gemini. It is safe to pass this into the translation queue. */
+        fun onFinal(text: String)
+        fun onStatus(message: String)
+        fun onError(message: String)
+    }
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+    private val scheduler = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "simulsub-gemini-reconnect") }
+    private val running = AtomicBoolean(false)
+    @Volatile private var ready = false
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var connectedAt = 0L
+    @Volatile private var reconnectPending = false
+    private var lastFinalSnapshot = ""
+
+    fun start() {
+        require(apiKey.isNotBlank()) { "请先填写 Gemini API Key" }
+        if (running.compareAndSet(false, true)) connect()
+    }
+
+    /** Called by the audio capture thread. Input is 16 kHz mono float PCM in [-1, 1]. */
+    fun sendAudio(frame: FloatArray) {
+        if (!running.get() || !ready || frame.isEmpty()) return
+        if (System.currentTimeMillis() - connectedAt > MAX_SESSION_MS) {
+            reconnect("session refresh")
+            return
+        }
+        val bytes = ByteArray(frame.size * 2)
+        for (i in frame.indices) {
+            val sample = (frame[i].coerceIn(-1f, 1f) * 32767f).toInt()
+            bytes[i * 2] = sample.toByte()
+            bytes[i * 2 + 1] = (sample shr 8).toByte()
+        }
+        val audio = JSONObject()
+            .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            .put("mimeType", "audio/pcm;rate=16000")
+        val payload = JSONObject().put("realtimeInput", JSONObject().put("audio", audio))
+        if (socket?.send(payload.toString()) != true) listener.onError("Gemini 音频发送失败")
+    }
+
+    private fun connect() {
+        if (!running.get()) return
+        ready = false
+        listener.onStatus("正在连接 Gemini Live 语音识别…")
+        val request = Request.Builder().url(ENDPOINT + apiKey.trim()).build()
+        val ws = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (!running.get()) { webSocket.close(1000, "stopped"); return }
+                socket = webSocket
+                connectedAt = System.currentTimeMillis()
+                val activity = JSONObject()
+                    .put("disabled", false)
+                    .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                    .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                    .put("prefixPaddingMs", 40)
+                    .put("silenceDurationMs", 500)
+                val setup = JSONObject()
+                    .put("model", model)
+                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put(
+                        "text", "Transcribe only natural spoken words from the foreground speaker. Ignore background music, singing, lyrics, instrumental audio and sound effects. Do not invent speech. Preserve the spoken wording."
+                    ))))
+                    .put("inputAudioTranscription", JSONObject().put("mode", "VERBATIM"))
+                    .put("realtimeInputConfig", JSONObject().put("automaticActivityDetection", activity))
+                webSocket.send(JSONObject().put("setup", setup).toString())
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) = handleMessage(webSocket, text)
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = handleMessage(webSocket, bytes.utf8())
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (socket === webSocket) {
+                    ready = false
+                    socket = null
+                    scheduleReconnect("连接关闭：$code $reason")
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (socket == null || socket === webSocket) {
+                    ready = false
+                    socket = null
+                    val suffix = response?.let { " HTTP ${it.code}" }.orEmpty()
+                    listener.onError("Gemini 连接中断：${t.message ?: "网络错误"}$suffix")
+                    scheduleReconnect("连接失败")
+                }
+            }
+        })
+        if (socket == null) socket = ws
+    }
+
+    @Synchronized private fun handleMessage(source: WebSocket, raw: String) {
+        if (!running.get() || (socket != null && socket !== source)) return
+        try {
+            val root = JSONObject(raw)
+            root.optJSONObject("error")?.let {
+                ready = false
+                listener.onError("Gemini API 错误 ${it.optInt("code", -1)}：${it.optString("message")}")
+                return
+            }
+            if (root.has("setupComplete")) {
+                ready = true
+                listener.onStatus("Gemini Live 语音识别已就绪")
+                return
+            }
+            if (root.has("goAway")) {
+                reconnect("Gemini session goAway")
+                return
+            }
+            val content = root.optJSONObject("serverContent") ?: return
+            val interim = content.optJSONObject("interimInputTranscription")?.optString("text").orEmpty().trim()
+            if (interim.isNotEmpty()) listener.onInterim(interim)
+            val final = content.optJSONObject("inputTranscription")?.optString("text").orEmpty().trim()
+            if (final.isNotEmpty()) {
+                val delta = extractNewFinal(final)
+                if (delta.isNotEmpty()) listener.onFinal(delta)
+            }
+            if (content.optBoolean("turnComplete")) {
+                lastFinalSnapshot = ""
+                listener.onInterim("")
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Invalid Gemini Live message", t)
+        }
+    }
+
+    /** Gemini may send cumulative snapshots. Ignore duplicate/regressive snapshots; keep genuine repeated speech. */
+    @Synchronized private fun extractNewFinal(snapshot: String): String {
+        val current = snapshot.trim()
+        val previous = lastFinalSnapshot.trim()
+        if (previous.isEmpty()) { lastFinalSnapshot = current; return current }
+        val p = normalize(previous)
+        val c = normalize(current)
+        if (c.isEmpty() || p.isEmpty()) { lastFinalSnapshot = current; return current }
+        if (c == p || p.startsWith(c)) return ""
+        var common = 0
+        while (common < p.length && common < c.length && p[common] == c[common]) common++
+        val threshold = maxOf(8, (p.length * 0.65f).toInt())
+        if (common < threshold) { lastFinalSnapshot = current; return current }
+        lastFinalSnapshot = current
+        var i = 0
+        var count = 0
+        while (i < current.length && count < common) {
+            if (current[i].isLetterOrDigit()) count++
+            i++
+        }
+        return current.substring(i).trim()
+    }
+
+    private fun normalize(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+    @Synchronized private fun reconnect(reason: String) {
+        if (!running.get()) return
+        ready = false
+        lastFinalSnapshot = ""
+        val old = socket
+        socket = null
+        old?.close(1000, reason)
+        scheduleReconnect(reason)
+    }
+
+    @Synchronized private fun scheduleReconnect(reason: String) {
+        if (!running.get() || reconnectPending) return
+        reconnectPending = true
+        scheduler.schedule({
+            synchronized(this) { reconnectPending = false }
+            if (running.get()) {
+                listener.onStatus("Gemini 正在重新连接…")
+                connect()
+            }
+        }, 1500, TimeUnit.MILLISECONDS)
+    }
+
+    override fun close() {
+        if (!running.compareAndSet(true, false)) return
+        ready = false
+        socket?.close(1000, "client stopped")
+        socket = null
+        scheduler.shutdownNow()
+        client.dispatcher.cancelAll()
+        client.connectionPool.evictAll()
+    }
+
+    companion object {
+        const val DEFAULT_MODEL = "models/gemini-3.5-transcribe-live"
+        private const val TAG = "SimulSubGeminiAsr"
+        private const val MAX_SESSION_MS = 170_000L
+        private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
+    }
+}

@@ -21,6 +21,19 @@ class Prefs(ctx: Context) : SessionPrefs {
     /** Size and opacity in one edit, so a change listener never sees one new and one old value. */
     fun setStyle(sizeSp: Float, alpha: Float) = sp.edit().putFloat("textSp", sizeSp).putFloat("bgAlpha", alpha).apply()
 
+    /** Gemini Live ASR key; encrypted with the Android Keystore and never written to session logs. */
+    var geminiAsrKey: String?
+        get() = sp.getString("geminiAsrKey", null)?.let { runCatching { KeyBox.open(it) }.getOrNull() }
+        set(value) = sp.edit().apply {
+            if (value.isNullOrBlank()) remove("geminiAsrKey")
+            else putString("geminiAsrKey", KeyBox.seal(value.trim()))
+        }.apply()
+
+    /** Gemini Live transcription model (not a downloadable local model). */
+    var geminiAsrModel: String
+        get() = sp.getString("geminiAsrModel", GeminiLiveAsr.DEFAULT_MODEL) ?: GeminiLiveAsr.DEFAULT_MODEL
+        set(value) = sp.edit().putString("geminiAsrModel", value.trim().ifEmpty { GeminiLiveAsr.DEFAULT_MODEL }).apply()
+
     /** Home screen theme: "system", "light" or "dark" */
     var theme: String
         get() = sp.getString("theme", "system")!!
