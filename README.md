@@ -6,7 +6,7 @@
 
 <p align="center">
   日语、英语视频与直播的实时同传悬浮字幕（Android / macOS / Windows）<br>
-  本地离线语音识别 · 自备 LLM 接口翻译（BYOK）· 浮在任意播放器与直播软件上方
+  Android Gemini Live 云端识别 / 三端本地离线识别 · 自备 LLM 接口翻译（BYOK）· 浮在任意播放器与直播软件上方
 </p>
 
 <p align="center">
@@ -46,7 +46,7 @@
 
 ## 三步开始
 
-1. **填写翻译接口**：首次打开时点击首页的「去填写」（或进入「设置 → 翻译」），填入 OpenAI 兼容服务的地址、模型 ID 与 API Key，点击「测试连接」验证。
+1. **填写翻译接口**：首次打开时点击首页的「去填写」（或进入「设置 → 翻译」），填入 OpenAI 兼容服务的地址、模型 ID 与 API Key，点击「测试连接」验证。若使用 Android Gemini 云端语音识别，还需在同一设置页的「Gemini 云端语音识别」区域单独填写 Google AI Studio API Key。
    > 想先零门槛体验，也可以参考[翻译文档中的 B 站 Index 免费接口配置](docs/translation.md#示例使用-b-站-index-免费翻译接口)。
 2. **授予权限**：
    - **Android**：按提示允许录制播放音频与显示悬浮窗。
