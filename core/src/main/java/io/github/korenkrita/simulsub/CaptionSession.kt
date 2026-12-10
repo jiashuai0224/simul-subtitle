@@ -569,6 +569,7 @@ class CaptionSession(private val host: SessionHost) {
             val liveFinal = StringBuilder()
             var liveAudioEndAt = 0L
             var liveAudioSamples = 0L
+            var liveInSpeech = false
             var activeLocalSegmentId = -1L
             val liveClient = runCatching {
                 models.createLiveAsr(object : LiveAsr.Listener {
@@ -600,6 +601,7 @@ class CaptionSession(private val host: SessionHost) {
                             liveInterim = ""
                             liveFinal.setLength(0)
                             liveAudioSamples = 0L
+                            liveInSpeech = false
                         }
                     }
                     override fun onStatus(message: String) {
@@ -678,8 +680,13 @@ class CaptionSession(private val host: SessionHost) {
                 val prob = models.vadProb(f)
                 val hal = !src.estimated
                 synchronized(callbackLock) {
-                    liveAudioEndAt = capturedAt
-                    liveAudioSamples += f.size
+                    if (prob >= 0.5f) {
+                        liveInSpeech = true
+                        liveAudioEndAt = capturedAt
+                    }
+                    // Count from the first VAD speech frame through the turn's trailing pause, not from
+                    // session start; otherwise final backlog accounting would grow with total watch time.
+                    if (liveInSpeech) liveAudioSamples += f.size
                 }
                 seg.accept(f, prob, capturedAt, estimated = !hal)
                 if (liveClient != null) {
