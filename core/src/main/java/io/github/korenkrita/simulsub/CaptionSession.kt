@@ -556,6 +556,7 @@ class CaptionSession(private val host: SessionHost) {
         val localFallback = java.util.concurrent.atomic.AtomicBoolean(true)
         var liveSegmentId = 0L
         var liveRevision = 0
+        var liveInterim = ""
         var liveAudioEndAt = 0L
         var liveAudioSamples = 0L
         var liveEstimated = true
@@ -575,6 +576,7 @@ class CaptionSession(private val host: SessionHost) {
                         synchronized(callbackLock) {
                             if (liveSegmentId == 0L) liveSegmentId = System.nanoTime()
                             liveRevision++
+                            liveInterim = value
                             pl.submitRecognizedText(value, false, liveSegmentId, liveRevision,
                                 liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
                         }
@@ -587,6 +589,9 @@ class CaptionSession(private val host: SessionHost) {
                             liveRevision++
                             pl.submitRecognizedText(value, true, liveSegmentId, liveRevision,
                                 liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
+                            liveInterim = ""
+                            localCache.clear()
+                            cachedSamples = 0L
                             liveSegmentId = 0L
                             liveRevision = 0
                             liveAudioSamples = 0L
@@ -595,6 +600,15 @@ class CaptionSession(private val host: SessionHost) {
                     override fun onTurnComplete() {
                         if (localFallback.get()) return
                         synchronized(callbackLock) {
+                            if (liveInterim.isNotBlank()) {
+                                if (liveSegmentId == 0L) liveSegmentId = System.nanoTime()
+                                liveRevision++
+                                pl.submitRecognizedText(liveInterim, true, liveSegmentId, liveRevision,
+                                    liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
+                            }
+                            liveInterim = ""
+                            localCache.clear()
+                            cachedSamples = 0L
                             liveSegmentId = 0L
                             liveRevision = 0
                             liveAudioSamples = 0L
@@ -615,6 +629,7 @@ class CaptionSession(private val host: SessionHost) {
                 })
             }.onFailure { host.logWarn("Live ASR init failed; using local ASR", it) }.getOrNull()
             liveForClose = liveClient
+            if (liveClient != null) localFallback.set(false)
             if (liveClient != null) runCatching { liveClient.start() }.onFailure {
                 localFallback.set(true); runCatching { liveClient.close() }
                 host.logWarn("Live ASR start failed; using local ASR", it)
