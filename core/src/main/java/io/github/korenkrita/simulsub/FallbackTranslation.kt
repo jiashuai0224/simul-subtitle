@@ -74,7 +74,7 @@ private class GoogleTranslateHttp {
                 val elapsed = monoMs() - started
                 if (!response.isSuccessful) return MtResult("", 'f', null, null, elapsed,
                     request = "GET translate.googleapis.com/translate_a/single", http = response.code,
-                    error = "HTTP \${response.code}", engine = GoogleTranslateMt.ENGINE)
+                    error = "HTTP ${response.code}", engine = GoogleTranslateMt.ENGINE)
                 val body = response.body?.string().orEmpty()
                 val translated = runCatching {
                     val root = JSONArray(body)
