@@ -1,0 +1,231 @@
+package io.github.korenkrita.simulsub
+
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONArray
+
+/**
+ * Keyless Google Translate web endpoint. It receives only the recognized sentence, never the BYOK prompt,
+ * scene notes, context, headers, or API key. Unsupported custom target names fail closed.
+ */
+class GoogleTranslateMt(
+    private val source: Lang?,
+    private val target: Target,
+    private val request: (String, String, String) -> MtResult? = GoogleTranslateHttp::translate,
+) : Mt {
+    override fun translate(prompt: String): MtResult? {
+        val current = CURRENT.find(prompt)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        if (current.isEmpty()) return MtResult("", 'f', null, null, http = 422,
+            error = "backup source sentence missing", engine = ENGINE)
+        val targetCode = when (target.lang) {
+            Lang.ZH -> "zh-CN"
+            Lang.EN -> "en"
+            Lang.JA -> "ja"
+            Lang.KO -> "ko"
+            null -> return MtResult("", 'f', null, null, http = 501,
+                error = "backup target language unsupported", engine = ENGINE)
+        }
+        val sourceCode = source?.code ?: "auto"
+        val result = runCatching { request(current, sourceCode, targetCode) }.getOrNull()
+            ?: MtResult("", 'f', null, null, http = 502, error = "backup request failed", engine = ENGINE)
+        return result.withEngine(ENGINE)
+    }
+
+    override fun cancel() = Unit
+
+    companion object {
+        const val ENGINE = "google_translate"
+        private val CURRENT = Regex("【当前句】\\s*\\n([\\s\\S]*?)\\n\\n")
+    }
+}
+
+/** Synchronous adapter with strict timeouts and cancellation; no credentials are sent. */
+private object GoogleTranslateHttp {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+    private val active = AtomicReference<Call?>()
+    private val cancelled = AtomicBoolean(false)
+
+    fun translate(text: String, source: String, target: String): MtResult {
+        val started = monoMs()
+        val url = "https://translate.googleapis.com/translate_a/single".toHttpUrl().newBuilder()
+            .addQueryParameter("client", "gtx")
+            .addQueryParameter("sl", source)
+            .addQueryParameter("tl", target)
+            .addQueryParameter("dt", "t")
+            .addQueryParameter("q", text)
+            .build()
+        val call = client.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").get().build())
+        active.set(call)
+        if (cancelled.get()) call.cancel()
+        return try {
+            call.execute().use { response ->
+                val elapsed = monoMs() - started
+                if (!response.isSuccessful) return MtResult("", 'f', null, null, elapsed,
+                    request = "GET translate.googleapis.com/translate_a/single", http = response.code,
+                    error = "HTTP \${response.code}", engine = GoogleTranslateMt.ENGINE)
+                val body = response.body?.string().orEmpty()
+                val translated = runCatching {
+                    val root = JSONArray(body)
+                    val segments = root.optJSONArray(0) ?: return@runCatching ""
+                    buildString {
+                        for (i in 0 until segments.length()) {
+                            val segment = segments.optJSONArray(i) ?: continue
+                            append(segment.opt(0) as? String ?: "")
+                        }
+                    }.trim()
+                }.getOrDefault("")
+                if (translated.isEmpty()) MtResult("", 'f', null, null, elapsed,
+                    request = "GET translate.googleapis.com/translate_a/single", http = response.code,
+                    error = "backup empty response", engine = GoogleTranslateMt.ENGINE)
+                else MtResult(translated, 'e', null, null, elapsed,
+                    request = "GET translate.googleapis.com/translate_a/single", http = response.code,
+                    engine = GoogleTranslateMt.ENGINE)
+            }
+        } catch (t: Throwable) {
+            MtResult("", 'f', null, null, monoMs() - started,
+                request = "GET translate.googleapis.com/translate_a/single", http = 0,
+                error = if (cancelled.get()) "cancelled" else t.javaClass.simpleName,
+                engine = GoogleTranslateMt.ENGINE)
+        } finally {
+            active.compareAndSet(call, null)
+        }
+    }
+
+    fun cancel() {
+        cancelled.set(true)
+        active.getAndSet(null)?.cancel()
+    }
+}
+
+/**
+ * Primary-first translator with an automatic 429 circuit breaker. The first 429 is immediately replaced by the
+ * keyless backup (not by a sleeping retry). While cooling down, all jobs use the backup. At expiry one request probes
+ * the primary; concurrent jobs continue on the backup. A successful probe switches back automatically.
+ */
+class RateLimitFallbackMt(
+    private val primary: Mt,
+    private val backup: Mt,
+    private val clock: () -> Long = ::monoMs,
+    private val wallClock: () -> Long = System::currentTimeMillis,
+    private val onEvent: (Map<String, Any?>) -> Unit = {},
+) : Mt {
+    private val lock = Any()
+    private var cooldownUntil = 0L
+    private var probeInFlight = false
+    private var announcedFallback = false
+    private val stopped = AtomicBoolean(false)
+
+    override fun translate(prompt: String): MtResult? {
+        val now = clock()
+        val decision = synchronized(lock) {
+            when {
+                stopped.get() -> Decision.STOPPED
+                now < cooldownUntil -> Decision.BACKUP_COOLDOWN
+                probeInFlight -> Decision.BACKUP_PROBE
+                else -> {
+                    probeInFlight = true
+                    if (cooldownUntil > 0L) Decision.PRIMARY_PROBE else Decision.PRIMARY
+                }
+            }
+        }
+        when (decision) {
+            Decision.STOPPED -> return null
+            Decision.BACKUP_COOLDOWN -> return useBackup(prompt, "cooldown")
+            Decision.BACKUP_PROBE -> return useBackup(prompt, "primary_probe_in_flight")
+            else -> Unit
+        }
+
+        val wasCooling = decision == Decision.PRIMARY_PROBE
+        val primaryResult = try {
+            primary.translate(prompt)
+        } catch (t: Throwable) {
+            MtResult("", 'f', null, null, http = 0, error = t.javaClass.simpleName, engine = "primary")
+        }
+
+        var recovered = false
+        var delayMs = 0L
+        synchronized(lock) {
+            probeInFlight = false
+            when {
+                primaryResult?.http == 429 -> {
+                    val seconds = Jev.retrySeconds(primaryResult.retryAfter, wallClock()) ?: DEFAULT_COOLDOWN_MS / 1000
+                    val boundedSeconds = seconds.coerceAtLeast(MIN_COOLDOWN_MS / 1000)
+                    delayMs = if (boundedSeconds > MAX_COOLDOWN_MS / 1000) MAX_COOLDOWN_MS else boundedSeconds * 1000
+                    cooldownUntil = clock() + delayMs
+                    announcedFallback = true
+                }
+                primaryResult?.usable == true -> {
+                    recovered = announcedFallback || wasCooling
+                    cooldownUntil = 0L
+                    announcedFallback = false
+                }
+                wasCooling -> {
+                    delayMs = PROBE_FAILURE_COOLDOWN_MS
+                    cooldownUntil = clock() + delayMs
+                    announcedFallback = true
+                }
+            }
+            lock.notifyAll()
+        }
+        if (primaryResult?.http == 429) {
+            emit("mt_fallback_activated", mapOf("reason" to "http_429", "cooldown_ms" to delayMs,
+                "retry_after_present" to (primaryResult.retryAfter != null)))
+            return useBackup(prompt, "http_429")
+        }
+        if (primaryResult?.usable == true) {
+            if (recovered) emit("mt_fallback_recovered", mapOf("engine" to "primary"))
+            return primaryResult.withEngine("primary")
+        }
+        if (wasCooling) {
+            emit("mt_fallback_probe_failed", mapOf("cooldown_ms" to delayMs,
+                "http" to primaryResult?.http, "error" to primaryResult?.error))
+            return useBackup(prompt, "primary_probe_failed")
+        }
+        return primaryResult?.withEngine("primary")
+    }
+
+    private fun useBackup(prompt: String, reason: String): MtResult {
+        if (stopped.get()) return MtResult("", 'f', null, null, http = 0, error = "cancelled",
+            engine = GoogleTranslateMt.ENGINE)
+        emit("mt_fallback_request", mapOf("engine" to GoogleTranslateMt.ENGINE, "reason" to reason))
+        val result = try { backup.translate(prompt) } catch (t: Throwable) {
+            MtResult("", 'f', null, null, http = 502, error = t.javaClass.simpleName)
+        }
+        return result?.withEngine(GoogleTranslateMt.ENGINE)
+            ?: MtResult("", 'f', null, null, http = 502, error = "backup translation unavailable",
+                engine = GoogleTranslateMt.ENGINE)
+    }
+
+    private fun emit(event: String, fields: Map<String, Any?>) {
+        runCatching { onEvent(mapOf("ev" to event) + fields) }
+    }
+
+    override fun cancel() {
+        if (stopped.compareAndSet(false, true)) {
+            primary.cancel()
+            backup.cancel()
+        }
+    }
+
+    private enum class Decision { STOPPED, PRIMARY, PRIMARY_PROBE, BACKUP_COOLDOWN, BACKUP_PROBE }
+
+    companion object {
+        const val DEFAULT_COOLDOWN_MS = 60_000L
+        const val MIN_COOLDOWN_MS = 5_000L
+        const val MAX_COOLDOWN_MS = 5 * 60_000L
+        const val PROBE_FAILURE_COOLDOWN_MS = 30_000L
+    }
+}
+
+private fun MtResult.withEngine(name: String) = MtResult(raw, stop, promptTokens, outputTokens,
+    firstContentMs, request, response, http, error, thinking, cachedTokens, retryAfter, name)
