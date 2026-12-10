@@ -556,6 +556,9 @@ class CaptionSession(private val host: SessionHost) {
             // now cuts at 5 s rather than 7 s, reducing the worst-case wait during continuous speech.
             // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
             val localFallback = java.util.concurrent.atomic.AtomicBoolean(true)
+            // Once a Live connection fails, stay on local ASR for this session. This avoids late local jobs racing
+            // already-confirmed Gemini captions after an automatic reconnect.
+            val fallbackLocked = java.util.concurrent.atomic.AtomicBoolean(false)
             val nextSegmentId = java.util.concurrent.atomic.AtomicLong(0)
             val localIds = java.util.concurrent.ConcurrentHashMap<Long, Long>()
             val callbackLock = Any()
@@ -597,10 +600,11 @@ class CaptionSession(private val host: SessionHost) {
                         }
                     }
                     override fun onStatus(message: String) {
-                        if (message.contains("已就绪")) localFallback.set(false)
+                        if (message.contains("已就绪") && !fallbackLocked.get()) localFallback.set(false)
                         setStatus(message)
                     }
                     override fun onError(message: String) {
+                        fallbackLocked.set(true)
                         localFallback.set(true)
                         setStatus("⚠ Gemini 识别暂不可用，已切换本地 ReazonSpeech：${message}")
                     }
@@ -612,6 +616,7 @@ class CaptionSession(private val host: SessionHost) {
             if (live != null) {
                 localFallback.set(false)
                 runCatching { live.start() }.onFailure {
+                    fallbackLocked.set(true)
                     localFallback.set(true)
                     host.logWarn("Gemini Live ASR start failed; using local ASR", it)
                     setStatus("⚠ Gemini 连接失败，使用本地 ReazonSpeech：${it.message}")
@@ -624,8 +629,10 @@ class CaptionSession(private val host: SessionHost) {
             }, endSilenceMs = 350, draftEveryMs = 500, minDraftMs = 400,
                 minFinalMs = MIN_FINAL_MS, maxHoldSilenceMs = 1_500,
                 maxUtteranceMs = if (jevActive) JEV_MAX_UTTERANCE_MS else PLAIN_MAX_UTTERANCE_MS,
-                hintWaitMs = if (jevActive) JEV_WAIT_MS else 0, holdHint = pl::holdHint,
-                judged = pl::judged, plainMaxUtteranceMs = PLAIN_MAX_UTTERANCE_MS,
+                hintWaitMs = if (jevActive) JEV_WAIT_MS else 0,
+                holdHint = { localId, revision -> localIds[localId]?.let { pl.holdHint(it, revision) } },
+                judged = { localId -> pl.judged(localIds.computeIfAbsent(localId) { nextSegmentId.incrementAndGet() }) },
+                plainMaxUtteranceMs = PLAIN_MAX_UTTERANCE_MS,
                 askSilenceMs = JEV_ASK_SILENCE_MS,
                 earlyCutAfterMs = EARLY_CUT_AFTER_MS, earlyCutSilenceMs = EARLY_CUT_SILENCE_MS)
             val frame = FloatArray(seg.frameSize)
@@ -663,6 +670,7 @@ class CaptionSession(private val host: SessionHost) {
                         offset += n
                         if (geminiChunkUsed == geminiChunk.size) {
                             runCatching { live.sendAudio(geminiChunk.copyOf()) }.onFailure {
+                                fallbackLocked.set(true)
                                 localFallback.set(true)
                                 host.logWarn("Gemini audio send failed; using local ASR", it)
                             }
