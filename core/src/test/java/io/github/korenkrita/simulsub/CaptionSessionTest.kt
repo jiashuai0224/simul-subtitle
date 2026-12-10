@@ -93,17 +93,20 @@ class CaptionSessionTest {
      * Audio: [speech] s of a tone between half a second of silence before and two after, then [end] (null: the
      * source never ends by itself and waits for cancel). Read as fast as the session takes it.
      */
-    private class FakeLiveAsr : LiveAsr {
+    private class FakeLiveAsr(
+        private val readyOnStart: Boolean = true,
+        private val emitInterim: Boolean = true,
+    ) : LiveAsr {
         lateinit var listener: LiveAsr.Listener
         val audioSent = CountDownLatch(1)
         val finished = CountDownLatch(1)
         private val emitted = AtomicBoolean(false)
         @Volatile var closed = false
-        override fun start() { listener.onStatus("Gemini 已就绪") }
+        override fun start() { if (readyOnStart) listener.onStatus("Gemini 已就绪") }
         override fun sendAudio(frame: FloatArray) {
             if (frame.any { kotlin.math.abs(it) > 0.01f }) {
                 audioSent.countDown()
-                if (emitted.compareAndSet(false, true)) listener.onInterim("云端临时识别")
+                if (emitInterim && emitted.compareAndSet(false, true)) listener.onInterim("云端临时识别")
             }
         }
         override fun finish() {
@@ -295,6 +298,22 @@ class CaptionSessionTest {
         assertTrue(transcript, transcript.contains("云端临时识别"))
         assertTrue(transcript, transcript.contains("译文"))
         assertTrue(live.closed)
+    }
+
+    @Test
+    fun stopBeforeGeminiIsReadyReplaysTheBoundedLocalAudioCache() {
+        val live = FakeLiveAsr(readyOnStart = false, emitInterim = false)
+        val host = FakeHost(FakeAudio(1.5f, null, endsByItself = false), liveAsr = live)
+        host.prefs.keepTranscript = true
+        val session = CaptionSession(host)
+        host.post { session.start() }
+        assertTrue("Gemini did not receive speech audio", live.audioSent.await(10, TimeUnit.SECONDS))
+        host.post { session.stop() }
+        assertTrue("Gemini finish did not run", live.finished.await(10, TimeUnit.SECONDS))
+        assertTrue(host.released.await(10, TimeUnit.SECONDS))
+        val transcript = Transcript.list(logs).single().readText()
+        assertTrue(transcript, transcript.contains("テスト"))
+        assertTrue(transcript, transcript.contains("译文"))
     }
 
     @Test
