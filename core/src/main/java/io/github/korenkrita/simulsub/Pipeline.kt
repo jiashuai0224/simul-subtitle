@@ -668,7 +668,7 @@ class Pipeline(
         val r = hit?.result ?: setup.mt.translate(prompt)
         log(mapOf("ev" to "mt", "seg" to job.segmentId, "rev" to job.revision, "final" to job.isFinal, "attempt" to attempt,
             "prompt" to prompt, "request" to r?.request, "raw" to r?.raw, "stop" to r?.stop?.toString(),
-            "http" to r?.http, "response" to r?.response, "error" to r?.error, "prompt_tokens" to r?.promptTokens,
+            "http" to r?.http, "response" to r?.response, "error" to r?.error, "engine" to r?.engine, "prompt_tokens" to r?.promptTokens,
             "output_tokens" to r?.outputTokens,
             "first_content_ms" to r?.firstContentMs, "cached_tokens" to r?.cachedTokens, "thinking" to r?.thinking, "ms" to clock() - t0,
             // reused: everything but ms is that of the earlier call (rev reused_from)
@@ -706,7 +706,7 @@ class Pipeline(
             "final" to job.isFinal, "attempt" to attempt, "worker" to worker,
             "usable" to (result?.usable == true), "http" to result?.http,
             "first_content_ms" to result?.firstContentMs, "duration_ms" to (clock() - start),
-            "error" to result?.error))
+            "error" to result?.error, "engine" to result?.engine))
         return result
     }
 
