@@ -87,10 +87,10 @@ internal class GeminiLiveAsr(
                             ?.optString("text", "").orEmpty().trim()
                         if (interim.isNotEmpty()) interimTranscript.set(interim)
 
-                        val final = content.optJSONObject("inputTranscription")
-                        val finalText = final?.optString("text", "").orEmpty().trim()
+                        val finalEvent = content.optJSONObject("inputTranscription")
+                        val finalText = finalEvent?.optString("text", "").orEmpty().trim()
                         if (finalText.isNotEmpty()) transcript.set(appendFinal(transcript.get(), finalText))
-                        if (final?.optBoolean("finished", false) == true ||
+                        if (finalEvent?.optBoolean("finished", false) == true ||
                             content.optBoolean("turnComplete", false)) complete.countDown()
                     }
                     if (root.has("goAway")) {
