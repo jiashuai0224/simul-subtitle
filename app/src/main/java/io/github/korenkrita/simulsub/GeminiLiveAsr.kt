@@ -280,17 +280,16 @@ class GeminiLiveAsr(
         val prefix = normalize(finalCommittedPrefix)
         val candidate = normalize(snapshot)
         if (prefix.isEmpty() || candidate.isEmpty()) return snapshot
-        var common = 0
-        while (common < prefix.length && common < candidate.length && prefix[common] == candidate[common]) common++
-        val required = minOf(prefix.length, maxOf(6, (prefix.length * 0.60f).toInt()))
-        if (common < required) return snapshot
+        // Strip only a fully confirmed prefix. Fuzzy overlap can erase a corrected
+        // word or hide a genuinely repeated phrase in a live hypothesis.
+        if (!candidate.startsWith(prefix)) return snapshot
         var consumed = 0
         var normalizedCount = 0
-        while (consumed < snapshot.length && normalizedCount < common) {
+        while (consumed < snapshot.length && normalizedCount < prefix.length) {
             if (snapshot[consumed].isLetterOrDigit()) normalizedCount++
             consumed++
         }
-        return snapshot.substring(consumed).trim()
+        return snapshot.substring(consumed).trim().trimStart { !it.isLetterOrDigit() }
     }
 
     @Synchronized private fun reconnect(reason: String) {
