@@ -80,7 +80,7 @@ class GeminiLiveAsr(
         if (failedSocket != null) {
             reconnect("audio send failed")
             synchronized(audioLock) { enqueueAudioLocked(bytes) }
-            listener.onError("Gemini 音频发送失败，正在保留音频并重连")
+            listener.onStatus("Gemini 音频发送暂时失败，正在保留音频并重连…")
         }
     }
 
