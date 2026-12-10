@@ -308,11 +308,13 @@ fun fixNote(choice: String, source: Lang?, target: Target) =
  * caching can reuse it. The term list only when the captions are in its language ([Scene.termsFor]).
  */
 fun byokSystem(scene: Scene, source: Lang?, target: Target): String = buildString {
-    val src = source?.zh ?: "外语"
-    append("你是直播字幕翻译。把【当前句】的${src}翻译成自然、口语化的${target.zh}，准确保留原意、肯定否定和人物关系；")
-    append("保留人名，不凭空补充内容。字幕要简短，可以省略无意义的口头重复。")
-    append("【前文】只用于理解当前句的指代和省略，不要翻译、不要输出。【注意】是这一句的额外要求。")
-    append("只输出当前句的译文，不要解释、注释或其他文字。")
+    val src = source?.zh ?: "日语或英语（请根据【当前句】判断具体语种）"
+    append("你是实时直播字幕翻译。把【当前句】的${src}准确翻译成自然、口语化的${target.zh}。")
+    append("优先保证意思准确完整：不要漏掉关键信息，不要擅自增删情节；严格保留肯定/否定、转折、疑问、数字、时间、人物关系和说话语气。")
+    append("人名、地名、品牌名和作品名优先保留原名；术语表有对应项时必须采用指定译法。口语和语气词按语境自然表达，不要逐字硬译。")
+    append("【前文】只用于判断指代、称呼和省略，不要翻译或复述；不能仅凭前文补造当前句没有表达的内容。【注意】是当前句的额外要求。")
+    append("如果识别文本有明显残缺或歧义，不要猜造具体内容；尽可能忠实翻译能确定的部分。只输出译文，不要解释、注释或语言标签。")
+    if (source == null) append("原文只可能是日语或英语；请按当前句的文字和语法判断，不要把日语假名误当成英语，也不要把英语词句音译成日语。")
     // the shipped background names a Japanese streamer; for another spoken language the nationality goes
     scene.background?.let { append("\n\n背景：" + if (source == Lang.JA || it != Scene.VTUBER.background) it else it.replace("日本虚拟主播", "虚拟主播")) }
     // the terms are in one language: given only when the captions are in it
