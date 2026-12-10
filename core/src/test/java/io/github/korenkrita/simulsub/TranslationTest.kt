@@ -301,6 +301,45 @@ class TranslationTest {
     }
 
     @Test
+    fun aSocketTimeoutImmediatelyUsesBackupAndPrimaryIsProbedAfterCooldown() {
+        val now = java.util.concurrent.atomic.AtomicLong(1_000L)
+        val primaryCalls = java.util.concurrent.atomic.AtomicInteger()
+        val backupCalls = java.util.concurrent.atomic.AtomicInteger()
+        val events = java.util.Collections.synchronizedList(ArrayList<Map<String, Any?>>())
+        val primary = object : Mt {
+            override fun translate(prompt: String): MtResult {
+                return if (primaryCalls.incrementAndGet() == 1)
+                    MtResult("", 'f', null, null, http = 0, error = "SocketTimeoutException")
+                else MtResult("Gemini 恢复译文", 'e', 1, 1)
+            }
+            override fun cancel() {}
+        }
+        val backup = object : Mt {
+            override fun translate(prompt: String): MtResult {
+                backupCalls.incrementAndGet()
+                return MtResult("Google 备用译文", 'e', 1, 1)
+            }
+            override fun cancel() {}
+        }
+        val mt = RateLimitFallbackMt(primary, backup, clock = { now.get() }, onEvent = { events.add(it) })
+        val prompt = byokUser("テストです。")
+
+        assertEquals("Google 备用译文", mt.translate(prompt)?.text)
+        assertEquals(GoogleTranslateMt.ENGINE, mt.translate(prompt)?.engine)
+        assertEquals(1, primaryCalls.get())
+        assertEquals(2, backupCalls.get())
+
+        now.addAndGet(RateLimitFallbackMt.NETWORK_FAILURE_COOLDOWN_MS + 1)
+        val recovered = mt.translate(prompt)
+        assertEquals("Gemini 恢复译文", recovered?.text)
+        assertEquals("primary", recovered?.engine)
+        assertEquals(2, primaryCalls.get())
+        assertEquals(2, backupCalls.get())
+        assertTrue(events.any { it["ev"] == "mt_fallback_activated" && it["reason"] == "network_timeout" })
+        assertTrue(events.any { it["ev"] == "mt_fallback_recovered" })
+    }
+
+    @Test
     fun backupRateLimitIsNotRetriedAsAGeminiRateLimit() {
         val primary = object : Mt {
             override fun translate(prompt: String) =
