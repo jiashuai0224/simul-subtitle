@@ -243,4 +243,77 @@ class TranslationTest {
         )
     }
 
+
+    @Test
+    fun googleTranslateFallbackReceivesOnlyTheCurrentSentenceAndCorrectLanguageCodes() {
+        var received: Triple<String, String, String>? = null
+        val mt = GoogleTranslateMt(Lang.JA, Target.ZH) { text, source, target ->
+            received = Triple(text, source, target)
+            MtResult("备用译文", 'e', 1, 1)
+        }
+        val prompt = byokUser("今日は晴れです。", notes = listOf("保持人名"), previous = listOf("昨日は雨でした。"))
+        val result = mt.translate(prompt)
+        assertEquals(Triple("今日は晴れです。", "ja", "zh-CN"), received)
+        assertEquals("备用译文", result?.text)
+        assertEquals(GoogleTranslateMt.ENGINE, result?.engine)
+    }
+
+    @Test
+    fun a429ImmediatelyUsesBackupThenAutomaticallyReturnsToPrimary() {
+        val now = java.util.concurrent.atomic.AtomicLong(1_000L)
+        val primaryCalls = java.util.concurrent.atomic.AtomicInteger()
+        val backupCalls = java.util.concurrent.atomic.AtomicInteger()
+        val events = java.util.Collections.synchronizedList(ArrayList<Map<String, Any?>>())
+        val primary = object : Mt {
+            override fun translate(prompt: String): MtResult {
+                return if (primaryCalls.incrementAndGet() == 1)
+                    MtResult("", 'f', null, null, http = 429, error = "HTTP 429", retryAfter = "30")
+                else MtResult("Gemini 恢复译文", 'e', 1, 1)
+            }
+            override fun cancel() {}
+        }
+        val backup = object : Mt {
+            override fun translate(prompt: String): MtResult {
+                backupCalls.incrementAndGet()
+                return MtResult("Google 备用译文", 'e', 1, 1)
+            }
+            override fun cancel() {}
+        }
+        val mt = RateLimitFallbackMt(primary, backup, clock = { now.get() }, wallClock = { 0L },
+            onEvent = { events.add(it) })
+        val prompt = byokUser("テストです。")
+
+        assertEquals("Google 备用译文", mt.translate(prompt)?.text)
+        assertEquals("Google 备用译文", mt.translate(prompt)?.text)
+        assertEquals(1, primaryCalls.get())
+        assertEquals(2, backupCalls.get())
+
+        now.addAndGet(30_001L)
+        val recovered = mt.translate(prompt)
+        assertEquals("Gemini 恢复译文", recovered?.text)
+        assertEquals("primary", recovered?.engine)
+        assertEquals(2, primaryCalls.get())
+        assertEquals(2, backupCalls.get())
+        assertTrue(events.any { it["ev"] == "mt_fallback_activated" })
+        assertTrue(events.any { it["ev"] == "mt_fallback_recovered" })
+    }
+
+    @Test
+    fun backupRateLimitIsNotRetriedAsAGeminiRateLimit() {
+        val primary = object : Mt {
+            override fun translate(prompt: String) =
+                MtResult("", 'f', null, null, http = 429, error = "HTTP 429", retryAfter = "60")
+            override fun cancel() {}
+        }
+        val backup = object : Mt {
+            override fun translate(prompt: String) =
+                MtResult("", 'f', null, null, http = 429, error = "HTTP 429")
+            override fun cancel() {}
+        }
+        val mt = RateLimitFallbackMt(primary, backup)
+        val result = mt.translate(byokUser("テストです。"))
+        assertEquals(429, result?.http)
+        assertEquals(GoogleTranslateMt.ENGINE, result?.engine)
+    }
+
 }
