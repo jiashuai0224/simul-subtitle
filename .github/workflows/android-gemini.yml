@@ -1,4 +1,5 @@
 name: Android Gemini build
+# Validate the live latency and translation accuracy tuning branch.
 on:
   push:
     branches:
