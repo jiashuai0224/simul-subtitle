@@ -838,13 +838,11 @@ class CaptionSession(private val host: SessionHost) {
             seg.flush()
             return src.endReason()
         } finally {
-            runCatching {
-                val live = liveForClose
-                if (live != null && localFallbackForClose?.get() == false) {
-                    live.finish()
-                    replayPreReadyOnFinish?.invoke()
-                } else live?.close()
-            }
+            val live = liveForClose
+            if (live != null && localFallbackForClose?.get() == false) {
+                runCatching { live.finish() }
+                runCatching { replayPreReadyOnFinish?.invoke() }
+            } else runCatching { live?.close() }
             synchronized(cancelLock) { audio = null }
             src.close()
         }
