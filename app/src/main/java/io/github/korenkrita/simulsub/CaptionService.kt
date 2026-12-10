@@ -97,28 +97,14 @@ class CaptionService : Service(), SessionHost {
     override fun loadModels(asrThreads: Int): SpeechModels {
         val vad = SileroProb(assets)
         val localAsr = runCatching { SherpaAsr(assets, asrThreads) }.getOrElse { vad.release(); throw it }
-        // Gemini ASR has its own encrypted API key; changing the translation profile cannot affect recognition.
-        // Keep the local recognizer loaded as the fallback for cloud errors, empty results, or timeouts.
-        val cloudAsr = prefs.geminiAsrKey?.takeIf { it.isNotBlank() }
-            ?.let { runCatching { GeminiLiveAsr(it) }.getOrNull() }
-        val selectedAsr: Asr = if (cloudAsr == null) localAsr else object : Asr {
-            override fun recognize(samples: FloatArray): String {
-                return runCatching { cloudAsr.recognize(samples) }
-                    .getOrNull()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: localAsr.recognize(samples)
-            }
-            override fun recognizeTimed(samples: FloatArray): Recognition =
-                Recognition(recognize(samples), null)
-        }
         return object : SpeechModels {
-            override val asr: Asr = selectedAsr
+            override val asr: Asr = localAsr
             override fun vadProb(frame: FloatArray) = vad.prob(frame)
-            override fun release() {
-                cloudAsr?.close()
-                localAsr.release()
-                vad.release()
-            }
+            override fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? =
+                prefs.geminiAsrKey?.takeIf { it.isNotBlank() }?.let {
+                    GeminiLiveAsr(it, prefs.geminiAsrModel, listener)
+                }
+            override fun release() { localAsr.release(); vad.release() }
         }
     }
 
