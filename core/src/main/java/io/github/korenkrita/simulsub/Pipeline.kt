@@ -876,7 +876,9 @@ class Pipeline(
                 val allowed = synchronized(lock) {
                     // Check the final queue and reserve the draft slot under the same lock used by submit/take.
                     // Otherwise a final could arrive between the check and the reservation.
-                    finalBacklog = pendingFinals() + inFlightFinals
+                    // Finals already waiting only for the independent Jev check must not block live drafts.
+                    // Match skipDisplayDraft(): inCheck is included in inFlightFinals, so subtract it here.
+                    finalBacklog = pendingFinals() + inFlightFinals - inCheck
                     if (retryInProgress || retryQueue.isNotEmpty() || finalBacklog > 0) false
                     else { draftTranslationInFlight = true; true }
                 }
