@@ -190,6 +190,8 @@ class MtResult(
     val thinking: Boolean = false,
     /** prompt tokens the service reports as served from its prefix cache (null: not reported) */
     val cachedTokens: Int? = null,
+    /** Retry-After response header on HTTP 429; never contains request credentials. */
+    val retryAfter: String? = null,
 ) {
     val text: String get() = stripThink(raw)
 
@@ -226,7 +228,7 @@ object SseStream {
         }
         return MtResult(s?.content ?: "", stop, s?.promptTokens, s?.outputTokens, firstContentMs = r.firstContentMs,
             request = request, response = response, http = r.status, error = error,
-            thinking = s?.thinking ?: false, cachedTokens = s?.cachedTokens)
+            thinking = s?.thinking ?: false, cachedTokens = s?.cachedTokens, retryAfter = r.retryAfter)
     }
 
     private val REASONING_FIELDS = listOf("reasoning_content", "reasoning")
@@ -590,7 +592,8 @@ class ByokTranslator(
         return MtResult(clean, if (open) 'f' else res.stop, res.promptTokens,
             res.outputTokens, firstContentMs = res.firstContentMs, request = res.request, response = null, http = res.http,
             error = if (open) (if (res.stop == 'l' || res.stop == 'e') "unfinished thinking" else res.error ?: "unfinished thinking") else res.error,
-            thinking = res.thinking || open || hasThought(res.raw), cachedTokens = res.cachedTokens)
+            thinking = res.thinking || open || hasThought(res.raw), cachedTokens = res.cachedTokens,
+            retryAfter = res.retryAfter)
     }
 
     /**
