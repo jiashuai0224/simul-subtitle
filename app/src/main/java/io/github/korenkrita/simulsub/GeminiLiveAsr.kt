@@ -1,7 +1,6 @@
 package io.github.korenkrita.simulsub
 
 import android.util.Base64
-import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -40,6 +39,7 @@ internal class GeminiLiveAsr(
         val setup = CountDownLatch(1)
         val complete = CountDownLatch(1)
         val transcript = AtomicReference("")
+        val interimTranscript = AtomicReference("")
         val failure = AtomicReference<Throwable?>(null)
         val requestUrl = WS_ENDPOINT.toHttpUrl().newBuilder()
             .addQueryParameter("key", apiKey.trim()).build()
@@ -57,7 +57,12 @@ internal class GeminiLiveAsr(
                         .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("TEXT")))
                         .put("realtimeInputConfig", JSONObject().put(
                             "automaticActivityDetection",
-                            JSONObject().put("disabled", true)
+                            JSONObject()
+                                .put("disabled", false)
+                                .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                                .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                                .put("prefixPaddingMs", 40)
+                                .put("silenceDurationMs", 500)
                         ))
                     webSocket.send(JSONObject().put("setup", config).toString())
                 } catch (t: Throwable) {
@@ -77,9 +82,17 @@ internal class GeminiLiveAsr(
                         return
                     }
                     val content = root.optJSONObject("serverContent")
-                    val finalText = content?.optJSONObject("inputTranscription")?.optString("text", "").orEmpty().trim()
-                    if (finalText.isNotEmpty()) transcript.set(mergeSnapshot(transcript.get(), finalText))
-                    if (content?.optBoolean("turnComplete", false) == true) complete.countDown()
+                    if (content != null) {
+                        val interim = content.optJSONObject("interimInputTranscription")
+                            ?.optString("text", "").orEmpty().trim()
+                        if (interim.isNotEmpty()) interimTranscript.set(interim)
+
+                        val final = content.optJSONObject("inputTranscription")
+                        val finalText = final?.optString("text", "").orEmpty().trim()
+                        if (finalText.isNotEmpty()) transcript.set(appendFinal(transcript.get(), finalText))
+                        if (final?.optBoolean("finished", false) == true ||
+                            content.optBoolean("turnComplete", false)) complete.countDown()
+                    }
                     if (root.has("goAway")) {
                         failure.compareAndSet(null, IllegalStateException("Gemini Live session ended early"))
                         complete.countDown()
@@ -107,8 +120,8 @@ internal class GeminiLiveAsr(
             failure.get()?.let { throw it }
             val pcm = toPcm16(samples)
             var offset = 0
-            // Keep frames small enough for responsive WebSocket delivery.
-            val chunkBytes = 16_000
+            // 100 ms of mono 16 kHz PCM16 per frame (3,200 bytes).
+            val chunkBytes = 3_200
             while (offset < pcm.size) {
                 val length = minOf(chunkBytes, pcm.size - offset)
                 val encoded = Base64.encodeToString(pcm, offset, length, Base64.NO_WRAP)
@@ -122,7 +135,7 @@ internal class GeminiLiveAsr(
             }
             if (!complete.await(25, TimeUnit.SECONDS)) error("Gemini ASR transcription timed out")
             failure.get()?.let { throw it }
-            return transcript.get().trim()
+            return transcript.get().ifBlank { interimTranscript.get() }.trim()
         } finally {
             socket.close(1000, "ASR segment complete")
         }
@@ -137,10 +150,21 @@ internal class GeminiLiveAsr(
         return buffer.array()
     }
 
-    private fun mergeSnapshot(previous: String, current: String): String {
-        if (previous.isEmpty()) return current
+    /**
+     * Final transcription events can be either a growing snapshot or successive finalized
+     * utterances. Keep only the new suffix when snapshots grow; otherwise join distinct chunks
+     * while trimming a small overlap at the boundary.
+     */
+    private fun appendFinal(previous: String, current: String): String {
+        if (previous.isBlank()) return current
         if (current == previous || previous.startsWith(current)) return previous
         if (current.startsWith(previous)) return current
+        val maxOverlap = minOf(previous.length, current.length, 160)
+        for (overlap in maxOverlap downTo 1) {
+            if (previous.regionMatches(previous.length - overlap, current, 0, overlap, ignoreCase = false)) {
+                return previous + current.substring(overlap)
+            }
+        }
         return "$previous $current"
     }
 
@@ -151,7 +175,6 @@ internal class GeminiLiveAsr(
     }
 
     companion object {
-        private const val TAG = "GeminiLiveAsr"
         private const val WS_ENDPOINT =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     }

@@ -767,8 +767,43 @@ class MainActivity : Activity() {
         if (running) root.addView(note("字幕正在运行：内容类型、结合上文、去掉重复的字、LLM API（切换配置或点保存后）和 Jev 在线模型服务、key 改了从下一句开始生效；智能断句和检查译文从下次开始字幕时生效；显示方式马上生效。"), LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (12 * dpx).toInt() })
 
+        // -- Gemini Live ASR has a separate key from the translation provider.
+        var box = group(root, "Gemini 云端语音识别（可选）")
+        val savedAsrKey = prefs.geminiAsrKey
+        box.addView(hint("单独填写 Google AI Studio API Key。只用于主播语音识别，不会改变下面的翻译服务配置；保存后下次启动字幕生效。未填写或云端识别失败时，自动使用本地识别。"))
+        box.addView(label(if (savedAsrKey.isNullOrBlank()) "Gemini ASR API Key：未设置" else "Gemini ASR API Key：已加密保存（…${savedAsrKey.takeLast(4)}）"))
+        val asrKeyInput = android.widget.EditText(this).apply {
+            hint = if (savedAsrKey.isNullOrBlank()) "粘贴 Google AI Studio API Key" else "输入新 key 可替换当前 key"
+            isSingleLine = true; textSize = 16f; setTextColor(getColor(R.color.text))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        box.addView(asrKeyInput)
+        val asrKeyResult = hint("")
+        val asrKeyActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        asrKeyActions.addView(MaterialButton(this, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+            text = "清除"; textSize = 16f; isEnabled = !savedAsrKey.isNullOrBlank()
+            setOnClickListener { prefs.setGeminiAsrKey(null); renderTranslate() }
+        })
+        asrKeyActions.addView(MaterialButton(this, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+            text = "保存"; textSize = 16f
+            setOnClickListener {
+                val key = asrKeyInput.text.toString().trim()
+                if (key.isEmpty() && savedAsrKey.isNullOrBlank()) {
+                    asrKeyResult.text = "请先填写 API Key。"
+                } else if (key.isNotEmpty() && key.any { it.isWhitespace() }) {
+                    asrKeyResult.text = "API Key 格式不正确，请检查是否包含空格或换行。"
+                } else {
+                    if (key.isNotEmpty()) prefs.setGeminiAsrKey(key)
+                    renderTranslate()
+                }
+            }
+        })
+        box.addView(asrKeyActions)
+        box.addView(asrKeyResult)
+
         // -- the LLM API the captions are translated with
-        var box = group(root, "LLM API")
+        box = group(root, "LLM API")
         renderByok(box, running)
 
         box = group(root, "内容")
