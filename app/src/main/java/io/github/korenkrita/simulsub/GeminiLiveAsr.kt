@@ -54,25 +54,42 @@ class GeminiLiveAsr(
     /** Called by the audio capture thread. Input is 16 kHz mono float PCM in [-1, 1]. */
     override fun sendAudio(frame: FloatArray) {
         if (!running.get() || frame.isEmpty()) return
-        if (ready && connectedAt > 0 && System.currentTimeMillis() - connectedAt > MAX_SESSION_MS) {
-            reconnect("session refresh")
-            return
-        }
         val bytes = ByteArray(frame.size * 2)
         for (i in frame.indices) {
             val sample = (frame[i].coerceIn(-1f, 1f) * 32767f).toInt()
             bytes[i * 2] = sample.toByte()
             bytes[i * 2 + 1] = (sample shr 8).toByte()
         }
+
+        // Refresh before sending, but keep this frame: it belongs to the new session.
+        if (ready && connectedAt > 0 && System.currentTimeMillis() - connectedAt > MAX_SESSION_MS) {
+            reconnect("session refresh")
+        }
+
+        var failedSocket: WebSocket? = null
         synchronized(audioLock) {
             val ws = socket
             if (!ready || ws == null) {
-                while (pendingAudio.size >= MAX_BUFFERED_CHUNKS) pendingAudio.removeFirst()
-                pendingAudio.addLast(bytes)
+                enqueueAudioLocked(bytes)
                 return
             }
-            if (!sendPcm(ws, bytes)) listener.onError("Gemini 音频发送失败")
+            if (!sendPcm(ws, bytes)) failedSocket = ws
         }
+        // A failed send was not accepted by OkHttp. Reconnect and queue it for the next session.
+        if (failedSocket != null) {
+            reconnect("audio send failed")
+            synchronized(audioLock) { enqueueAudioLocked(bytes) }
+            listener.onError("Gemini 音频发送失败，正在保留音频并重连")
+        }
+    }
+
+    /** Must be called with [audioLock] held. The queue is bounded to avoid unbounded memory use. */
+    private fun enqueueAudioLocked(bytes: ByteArray) {
+        if (pendingAudio.size >= MAX_BUFFERED_CHUNKS) {
+            pendingAudio.removeFirst()
+            Log.w(TAG, "Gemini reconnect audio buffer full; oldest audio chunk dropped")
+        }
+        pendingAudio.addLast(bytes)
     }
 
     private fun sendPcm(ws: WebSocket, bytes: ByteArray): Boolean {
@@ -136,7 +153,7 @@ class GeminiLiveAsr(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (socket == null || socket === webSocket) {
+                if (socket === webSocket) {
                     ready = false
                     setupTimeout?.cancel(false)
                     setupTimeout = null
@@ -152,7 +169,7 @@ class GeminiLiveAsr(
     }
 
     @Synchronized private fun handleMessage(source: WebSocket, raw: String) {
-        if (!running.get() || (socket != null && socket !== source)) return
+        if (!running.get() || socket !== source) return
         try {
             val root = JSONObject(raw)
             root.optJSONObject("error")?.let {
@@ -163,14 +180,23 @@ class GeminiLiveAsr(
             if (root.has("setupComplete")) {
                 setupTimeout?.cancel(false)
                 setupTimeout = null
+                var flushFailed = false
                 synchronized(audioLock) {
                     ready = true
                     while (pendingAudio.isNotEmpty()) {
-                        if (!sendPcm(source, pendingAudio.removeFirst())) {
-                            listener.onError("Gemini 音频发送失败")
+                        val next = pendingAudio.peekFirst()
+                        if (!sendPcm(source, next)) {
+                            ready = false
+                            flushFailed = true
                             break
                         }
+                        pendingAudio.removeFirst()
                     }
+                }
+                if (flushFailed) {
+                    listener.onError("Gemini 缓存音频发送失败，正在重连")
+                    reconnect("buffer flush failed")
+                    return
                 }
                 listener.onStatus("Gemini Live 语音识别已就绪")
                 return
@@ -274,8 +300,10 @@ class GeminiLiveAsr(
         ready = false
         setupTimeout?.cancel(false)
         setupTimeout = null
+        // Commit the last visible hypothesis before rotating the server turn. Audio already sent
+        // cannot be replayed, but unsent chunks must survive the reconnect.
+        listener.onTurnComplete()
         resetTranscriptState()
-        synchronized(audioLock) { pendingAudio.clear() }
         val old = socket
         socket = null
         old?.close(1000, reason)
