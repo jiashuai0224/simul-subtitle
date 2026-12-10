@@ -33,7 +33,8 @@ class GoogleTranslateMt(
                 error = "backup target language unsupported", engine = ENGINE)
         }
         val sourceCode = source?.code ?: "auto"
-        val result = (if (request != null) runCatching { request.invoke(current, sourceCode, targetCode) }.getOrNull()
+        val injectedRequest = request
+        val result = (if (injectedRequest != null) runCatching { injectedRequest.invoke(current, sourceCode, targetCode) }.getOrNull()
             else http.translate(current, sourceCode, targetCode)) ?: MtResult("", 'f', null, null, http = 502, error = "backup request failed", engine = ENGINE)
         return result.withEngine(ENGINE)
     }
@@ -121,7 +122,7 @@ class RateLimitFallbackMt(
     private val wallClock: () -> Long = System::currentTimeMillis,
     private val onEvent: (Map<String, Any?>) -> Unit = {},
 ) : Mt {
-    private val lock = Any()
+    private val lock = java.lang.Object()
     private var cooldownUntil = 0L
     private var probeInFlight = false
     private var announcedFallback = false
@@ -177,7 +178,6 @@ class RateLimitFallbackMt(
                     announcedFallback = true
                 }
             }
-            lock.notifyAll()
         }
         if (primaryResult?.http == 429) {
             emit("mt_fallback_activated", mapOf("reason" to "http_429", "cooldown_ms" to delayMs,
