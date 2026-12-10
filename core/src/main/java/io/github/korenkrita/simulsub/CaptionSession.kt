@@ -603,7 +603,6 @@ class CaptionSession(private val host: SessionHost) {
                     override fun onStatus(message: String) {
                         if (message.contains("已就绪")) {
                             localFallback.set(false)
-                            flushLocalCache()
                         }
                         setStatus(message)
                     }
