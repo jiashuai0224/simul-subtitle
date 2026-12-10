@@ -37,6 +37,7 @@ class GeminiLiveAsr(
     @Volatile private var socket: WebSocket? = null
     @Volatile private var connectedAt = 0L
     @Volatile private var reconnectPending = false
+    private var reconnectAttempts = 0
     @Volatile private var setupTimeout: ScheduledFuture<*>? = null
     private var lastFinalSnapshot = ""
     /** Confirmed text already committed during this server turn; interim snapshots may repeat this prefix. */
@@ -115,7 +116,7 @@ class GeminiLiveAsr(
                         running.get() && socket === webSocket && !ready
                     }
                     if (timedOut) {
-                        listener.onError("Gemini Live 初始化超时（15 秒），已切换本地识别")
+                        listener.onStatus("Gemini Live 初始化超时，正在自动重连…")
                         webSocket.close(1011, "setup timeout")
                     }
                 }, SETUP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -161,10 +162,19 @@ class GeminiLiveAsr(
                     setupTimeout?.cancel(false)
                     setupTimeout = null
                     socket = null
-                    synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
-                    val suffix = response?.let { " HTTP ${it.code}" }.orEmpty()
-                    listener.onError("Gemini 连接中断：${t.message ?: "网络错误"}$suffix")
-                    scheduleReconnect("连接失败")
+                    val code = response?.code
+                    if (code == null || isRetryableStatus(code)) {
+                        // A transport/server interruption is not a reason to permanently abandon cloud ASR.
+                        // Commit the visible hypothesis, retain unsent audio, and retry with backoff.
+                        listener.onTurnComplete()
+                        synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
+                        listener.onStatus("Gemini 网络暂时中断，正在自动重连…")
+                        scheduleReconnect("连接失败")
+                    } else {
+                        synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
+                        val suffix = " HTTP $code"
+                        listener.onError("Gemini 连接中断：${t.message ?: "网络错误"}$suffix")
+                    }
                 }
             }
         })
@@ -177,12 +187,20 @@ class GeminiLiveAsr(
             val root = JSONObject(raw)
             root.optJSONObject("error")?.let {
                 ready = false
-                listener.onError("Gemini API 错误 ${it.optInt("code", -1)}：${it.optString("message")}")
+                val code = it.optInt("code", -1)
+                val message = it.optString("message")
+                if (isRetryableStatus(code)) {
+                    reconnect("Gemini API HTTP $code")
+                    listener.onStatus("Gemini 服务暂时不可用（$code），正在自动重连…")
+                } else {
+                    listener.onError("Gemini API 错误 $code：$message")
+                }
                 return
             }
             if (root.has("setupComplete")) {
                 setupTimeout?.cancel(false)
                 setupTimeout = null
+                reconnectAttempts = 0
                 var flushFailed = false
                 synchronized(audioLock) {
                     ready = true
@@ -313,16 +331,23 @@ class GeminiLiveAsr(
         scheduleReconnect(reason)
     }
 
+    private fun isRetryableStatus(code: Int): Boolean =
+        code == 408 || code == 425 || code == 429 || code in 500..599
+
     @Synchronized private fun scheduleReconnect(reason: String) {
         if (!running.get() || reconnectPending) return
         reconnectPending = true
+        val attempt = reconnectAttempts.coerceAtMost(5)
+        reconnectAttempts = (attempt + 1).coerceAtMost(5)
+        val delayMs = minOf(1_500L * (1L shl attempt), 30_000L)
+        Log.i(TAG, "Scheduling Gemini reconnect in ${delayMs}ms ($reason)")
         scheduler.schedule({
             synchronized(this) { reconnectPending = false }
             if (running.get()) {
                 listener.onStatus("Gemini 正在重新连接…")
                 connect()
             }
-        }, 1500, TimeUnit.MILLISECONDS)
+        }, delayMs, TimeUnit.MILLISECONDS)
     }
 
     override fun close() {
