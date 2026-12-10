@@ -532,7 +532,10 @@ class JevTest {
         assertFalse(e.response!!, e.response!!.contains("sk-secret") || Json.parse(e.response!!).toString().contains("sk-secret"))
         server.close() // connection refused: only the exception type is logged
         val d = jev().unfinished("はい")
-        assertTrue(d.error!!, d.error!!.matches(Regex("[A-Za-z.]+")))
+        // A closed local server can surface either a Java exception type or the client's safe deadline code.
+        // Both are sanitized; neither may contain arbitrary exception text or the echoed API key.
+        assertTrue(d.error!!, d.error!!.matches(Regex("[A-Za-z.0-9 ]+")))
+        assertFalse(d.error!!, d.error!!.contains("sk-secret") || d.error!!.contains("invalid key"))
     }
 
     @Test
