@@ -957,10 +957,10 @@ class Pipeline(
          * A draft is only translated when the recognition grew by this many characters. Measured on a 15 min VTuber
          * clip: one sentence is recognized 4.5 times on average and its text is only ~2 characters longer than the one
          * before (54% of drafts grew by <=2, 71% by <=5), so most calls repeat work that is already on screen. One call
-         * costs ~900 ms, more than the [Segmenter]'s 700 ms between drafts, so the translator ran at 76% occupancy and
-         * queued up. This threshold alone drops 29% of the calls; no time-based gate is added, because the single MT
-         * thread and its queue already drop superseded drafts when it is busy, while a time gate would only make an
-         * idle translator wait. Finals are never skipped.
+         * costs ~900 ms, more than the [Segmenter]'s 700 ms between drafts. A slightly higher growth threshold reduces
+         * low-value interim requests and quota pressure while keeping the first draft immediate; the latest draft still
+         * replaces queued stale drafts, and finals are never skipped. No time gate is added, so an idle translator does
+         * not wait.
          */
         const val DRAFT_MIN_NEW_CHARS = 7
         /** finished sentences given to the translator as context (the prompt's 【前文】): default, and the most offered */
