@@ -665,7 +665,6 @@ class CaptionSession(private val host: SessionHost) {
                 val n = pauses.get()
                 if (n != pausesSeen) {
                     pausesSeen = n; seg.flush()
-                    if (!localFallback.get()) runCatching { liveClient?.finish() }
                     log?.write(mapOf("ev" to "pause")); wasPaused = true
                 }
                 if (paused != wasPaused) { wasPaused = paused; log?.write(mapOf("ev" to if (wasPaused) "pause" else "resume")) }
