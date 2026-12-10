@@ -97,6 +97,52 @@ class PipelineTest {
     }
 
     @Test
+    fun aFinalIsRetriedAfter429AndTheCaptionIsNotLost() {
+        val calls = AtomicInteger(0)
+        val events = Collections.synchronizedList(ArrayList<Map<String, Any?>>())
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(1)
+        val mt = object : Mt {
+            override fun translate(prompt: String): MtResult {
+                return if (calls.incrementAndGet() < 3)
+                    MtResult("", 'f', null, null, http = 429, error = "HTTP 429", retryAfter = "0")
+                else MtResult("恢复后的译文", 'e', 1, 1)
+            }
+            override fun cancel() {}
+        }
+        val p = Pipeline(FakeAsr(), mt, { out.add(it); if (it.isFinal) done.countDown() },
+            log = { events.add(it) }, judgeEnds = false)
+        p.start()
+        assertTrue(p.submit(job(90, 1, true, 320)))
+        assertTrue("final was lost after HTTP 429", done.await(3, TimeUnit.SECONDS))
+        p.stop(); p.awaitStopped()
+        assertEquals(3, calls.get())
+        assertEquals("恢复后的译文", out.single().zh)
+        assertEquals(2, events.count { it["ev"] == "mt_429_retry_scheduled" })
+    }
+
+    @Test
+    fun aFinalStopsRetryingAfterTheConfiguredAttemptLimit() {
+        val calls = AtomicInteger(0)
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(1)
+        val mt = object : Mt {
+            override fun translate(prompt: String): MtResult {
+                calls.incrementAndGet()
+                return MtResult("", 'f', null, null, http = 429, error = "HTTP 429", retryAfter = "0")
+            }
+            override fun cancel() {}
+        }
+        val p = Pipeline(FakeAsr(), mt, { out.add(it); if (it.isFinal) done.countDown() }, judgeEnds = false)
+        p.start()
+        assertTrue(p.submit(job(91, 1, true, 321)))
+        assertTrue(done.await(3, TimeUnit.SECONDS))
+        p.stop(); p.awaitStopped()
+        assertEquals(Pipeline.MAX_FINAL_429_ATTEMPTS, calls.get())
+        assertTrue(out.single().zh.startsWith("[翻译失败]"))
+    }
+
+    @Test
     fun finalsAreNeverDroppedAndStayInOrder() {
         val out = Collections.synchronizedList(ArrayList<Caption>())
         val done = CountDownLatch(5)
