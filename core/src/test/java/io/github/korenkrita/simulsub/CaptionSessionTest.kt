@@ -285,6 +285,30 @@ class CaptionSessionTest {
     }
 
     @Test
+    fun anEmptyGeminiInterimRetractsItsDraftWithoutCreatingHistory() {
+        val live = FakeLiveAsr()
+        val host = FakeHost(FakeAudio(1.5f, null, endsByItself = false), liveAsr = live)
+        val session = CaptionSession(host)
+        host.post { session.start() }
+        assertTrue("Gemini did not receive speech audio", live.audioSent.await(10, TimeUnit.SECONDS))
+        val deadline = monoMs() + 5_000
+        while (host.lines.none { it.ja == "云端临时识别" } && monoMs() < deadline) {
+            host.settle()
+            Thread.sleep(10)
+        }
+        assertTrue("interim caption never appeared: ${host.lines}", host.lines.any { it.ja == "云端临时识别" })
+
+        live.listener.onInterim("")
+        host.settle()
+        assertFalse("empty interim should retract only the live draft",
+            host.lines.any { it.ja == "云端临时识别" })
+
+        host.post { session.stop() }
+        assertTrue(host.released.await(10, TimeUnit.SECONDS))
+        assertEquals(emptyList<File>(), Transcript.list(logs))
+    }
+
+    @Test
     fun manualStopFlushesTheCurrentGeminiInterimBeforeThePipelineIsDrained() {
         val live = FakeLiveAsr()
         val host = FakeHost(FakeAudio(1.5f, null, endsByItself = false), liveAsr = live)
