@@ -309,7 +309,7 @@ fun fixNote(choice: String, source: Lang?, target: Target) =
  */
 fun byokSystem(scene: Scene, source: Lang?, target: Target): String = buildString {
     val src = source?.zh ?: "日语或英语（请根据【当前句】判断具体语种）"
-    append("你是实时直播字幕翻译。把【当前句】的${src}准确翻译成自然、口语化的${target.zh}。")
+    append("你是实时直播字幕翻译。把【当前句】的${src}翻译成自然、口语化的${target.zh}，并准确保留原意。")
     append("优先保证意思准确完整：不要漏掉关键信息，不要擅自增删情节；严格保留肯定/否定、转折、疑问、数字、时间、人物关系和说话语气。")
     append("人名、地名、品牌名和作品名优先保留原名；术语表有对应项时必须采用指定译法。口语和语气词按语境自然表达，不要逐字硬译。")
     append("【前文】只用于判断指代、称呼和省略，不要翻译或复述；不能仅凭前文补造当前句没有表达的内容。【注意】是当前句的额外要求。")
