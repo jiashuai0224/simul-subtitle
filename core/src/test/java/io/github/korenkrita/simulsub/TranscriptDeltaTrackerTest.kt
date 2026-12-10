@@ -12,13 +12,13 @@ class TranscriptDeltaTrackerTest {
     @Test fun cumulativeSnapshotEmitsOnlyTheNewTail() {
         val tracker = TranscriptDeltaTracker()
         assertEquals("Hello there", tracker.acceptFinal("Hello there"))
-        assertEquals(" friend", tracker.acceptFinal("Hello there friend"))
+        assertEquals("friend", tracker.acceptFinal("Hello there friend"))
     }
 
     @Test fun punctuationAndCaseDoNotBreakCumulativeMatching() {
         val tracker = TranscriptDeltaTracker()
         assertEquals("Hello, world!", tracker.acceptFinal("Hello, world!"))
-        assertEquals(" again.", tracker.acceptFinal("hello world! again."))
+        assertEquals("again.", tracker.acceptFinal("hello world! again."))
     }
 
     @Test fun duplicateAndRegressiveSnapshotsAreIgnored() {
@@ -26,7 +26,7 @@ class TranscriptDeltaTrackerTest {
         assertEquals("Good morning everyone", tracker.acceptFinal("Good morning everyone"))
         assertEquals("", tracker.acceptFinal("Good morning everyone"))
         assertEquals("", tracker.acceptFinal("Good morning"))
-        assertEquals(" today", tracker.acceptFinal("Good morning everyone today"))
+        assertEquals("today", tracker.acceptFinal("Good morning everyone today"))
     }
 
     @Test fun correctionWithPartialPrefixIsNotTruncated() {
@@ -38,7 +38,7 @@ class TranscriptDeltaTrackerTest {
     @Test fun genuinelyRepeatedPhraseIsPreserved() {
         val tracker = TranscriptDeltaTracker()
         assertEquals("yes", tracker.acceptFinal("yes"))
-        assertEquals(" yes", tracker.acceptFinal("yes yes"))
+        assertEquals("yes", tracker.acceptFinal("yes yes"))
     }
 
     @Test fun independentSentenceIsNotFuzzyDeduplicated() {
