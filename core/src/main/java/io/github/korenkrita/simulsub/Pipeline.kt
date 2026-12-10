@@ -680,6 +680,62 @@ class Pipeline(
         return r
     }
 
+    /**
+     * One real MT attempt. Each retry is a separate request and has its own timing/diagnostic events.
+     * Only final jobs call this through [translateFinalWith429Retry]; drafts are never replayed.
+     */
+    private fun translateAttempt(j: MtJob, previous: List<String>, attempt: Int): MtResult? {
+        val job = j.q.job
+        val worker = if (job.isFinal) "final" else "draft"
+        val start = clock()
+        val activeNow = activeMtCalls.incrementAndGet()
+        log(mapOf("ev" to "mt_start", "seg" to job.segmentId, "rev" to job.revision,
+            "final" to job.isFinal, "attempt" to attempt, "worker" to worker,
+            "queue_wait_ms" to (start - j.asrEndAt), "active_mt_calls" to activeNow,
+            "mt_queue_remaining" to mtQueue.size,
+            "pending_finals" to synchronized(lock) { pendingFinals() + inFlightFinals }))
+        val result = try {
+            translate(job, j.setup, attempt, j.ja, emptyList(), previous)
+        } finally {
+            val activeAfter = activeMtCalls.decrementAndGet()
+            log(mapOf("ev" to "mt_worker_end", "seg" to job.segmentId, "rev" to job.revision,
+                "final" to job.isFinal, "attempt" to attempt, "worker" to worker,
+                "active_mt_calls" to activeAfter))
+        }
+        log(mapOf("ev" to "mt_result", "seg" to job.segmentId, "rev" to job.revision,
+            "final" to job.isFinal, "attempt" to attempt, "worker" to worker,
+            "usable" to (result?.usable == true), "http" to result?.http,
+            "first_content_ms" to result?.firstContentMs, "duration_ms" to (clock() - start),
+            "error" to result?.error))
+        return result
+    }
+
+    /**
+     * Retry a final on HTTP 429 without dropping it or allowing later drafts to compete for the provider quota.
+     * The single final worker waits here, preserving final delivery order. Retry-After is honored up to five minutes;
+     * when absent/unreadable, use a 60 s fallback. Three attempts total prevent an endless retry loop.
+     */
+    private fun translateFinalWith429Retry(j: MtJob, previous: List<String>): MtResult? {
+        var attempt = 1
+        while (running && !failed) {
+            val result = translateAttempt(j, previous, attempt)
+            if (result?.http != 429 || attempt >= MAX_FINAL_429_ATTEMPTS || !running) return result
+            val limited = result ?: return null
+            val seconds = Jev.retrySeconds(limited.retryAfter, System.currentTimeMillis())
+            val requestedMs = seconds?.let {
+                if (it > Long.MAX_VALUE / 1000) Long.MAX_VALUE else it * 1000
+            } ?: FINAL_429_FALLBACK_MS
+            val delayMs = requestedMs.coerceAtMost(MAX_FINAL_429_WAIT_MS)
+            log(mapOf("ev" to "mt_429_retry_scheduled", "seg" to j.q.job.segmentId,
+                "rev" to j.q.job.revision, "attempt" to attempt, "next_attempt" to attempt + 1,
+                "retry_after_present" to (limited.retryAfter != null), "delay_ms" to delayMs))
+            if (delayMs > 0) Thread.sleep(delayMs)
+            if (!running) return result
+            attempt++
+        }
+        return null
+    }
+
     private class LastMt(val seg: Long, val rev: Int, val prompt: String, val result: MtResult, val setup: Int)
     /** MT thread only. */
     private var lastMt: LastMt? = null
@@ -814,35 +870,35 @@ class Pipeline(
             // nothing to translate in a segment of only punctuation ("。" "…"): a translator answers it with commentary
             val translatable = hasText(j.ja)
             if (!job.isFinal && translatable) {
+                // A draft is disposable; once a final is queued or being delivered, do not start another
+                // network request that can compete with it for the same provider quota.
+                var finalBacklog = 0
                 val allowed = synchronized(lock) {
-                    if (retryInProgress || retryQueue.isNotEmpty()) false
+                    // Check the final queue and reserve the draft slot under the same lock used by submit/take.
+                    // Otherwise a final could arrive between the check and the reservation.
+                    finalBacklog = pendingFinals() + inFlightFinals
+                    if (retryInProgress || retryQueue.isNotEmpty() || finalBacklog > 0) false
                     else { draftTranslationInFlight = true; true }
                 }
-                if (!allowed) continue
-            }
-            val activeNow = if (translatable) activeMtCalls.incrementAndGet() else activeMtCalls.get()
-            if (translatable) log(mapOf("ev" to "mt_start", "seg" to job.segmentId, "rev" to job.revision,
-                "final" to job.isFinal, "worker" to if (finalsOnly) "final" else "draft",
-                "queue_wait_ms" to (start - j.asrEndAt), "active_mt_calls" to activeNow,
-                "mt_queue_remaining" to mtQueue.size, "pending_finals" to synchronized(lock) { pendingFinals() + inFlightFinals }))
-            val r = try {
-                if (translatable) translate(job, j.setup, 1, j.ja, emptyList(), ctx) else null
-            } finally {
-                if (translatable) {
-                    val activeAfter = activeMtCalls.decrementAndGet()
-                    log(mapOf("ev" to "mt_worker_end", "seg" to job.segmentId, "rev" to job.revision,
-                        "final" to job.isFinal, "worker" to if (finalsOnly) "final" else "draft",
-                        "active_mt_calls" to activeAfter))
+                if (!allowed) {
+                    log(mapOf("ev" to "mt_draft_deferred", "seg" to job.segmentId, "rev" to job.revision,
+                        "reason" to if (finalBacklog > 0) "final_priority" else "retry_priority",
+                        "pending_finals" to finalBacklog))
+                    continue
                 }
+            }
+            val r = try {
+                when {
+                    !translatable -> null
+                    job.isFinal -> translateFinalWith429Retry(j, ctx)
+                    else -> translateAttempt(j, ctx, 1)
+                }
+            } finally {
                 if (!job.isFinal && translatable) synchronized(lock) {
                     draftTranslationInFlight = false
                     lock.notifyAll()
                 }
             }
-            if (translatable) log(mapOf("ev" to "mt_result", "seg" to job.segmentId, "rev" to job.revision,
-                "final" to job.isFinal, "usable" to (r?.usable == true), "http" to r?.http,
-                "first_content_ms" to r?.firstContentMs, "duration_ms" to (clock() - start),
-                "error" to r?.error))
             if (job.isFinal) rememberFinal(job.segmentId, j.ja) // context for the following segments, also when this one fails
             if (!running) return
             // A final may have overtaken this draft while its network request was in flight. Do not publish
@@ -917,6 +973,12 @@ class Pipeline(
          * idle translator wait. Finals are never skipped.
          */
         const val DRAFT_MIN_NEW_CHARS = 5
+        /** Maximum real translation requests for one final after rate limiting (initial + two retries). */
+        const val MAX_FINAL_429_ATTEMPTS = 3
+        /** Missing/unreadable Retry-After: wait one minute before trying again. */
+        const val FINAL_429_FALLBACK_MS = 60_000L
+        /** Do not let a malformed or extreme Retry-After stall the session for more than five minutes per retry. */
+        const val MAX_FINAL_429_WAIT_MS = 5 * 60_000L
         /** finished sentences given to the translator as context (the prompt's 【前文】): default, and the most offered */
         const val PREVIOUS_SENTENCES = 2
         const val MAX_PREVIOUS_SENTENCES = 5

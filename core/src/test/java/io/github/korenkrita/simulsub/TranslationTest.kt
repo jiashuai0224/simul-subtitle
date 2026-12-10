@@ -10,6 +10,17 @@ import org.junit.Test
 
 class TranslationTest {
     @Test
+    fun retryAfterSurvivesTheHttpToTranslationResultConversion() {
+        val result = SseStream.streamResult(
+            HttpResult(429, null, 12, "HTTP 429", retryAfter = "17"),
+            "{}",
+            null,
+        )
+        assertEquals(429, result.http)
+        assertEquals("17", result.retryAfter)
+    }
+
+    @Test
     fun reasoningIsNeverShownAndOnlyEndedAnswersAreUsable() {
         val r = MtResult("<think>\n\n</think>\n\n各位，请祈祷B站不要倒闭吧</think>", 'e', 87, 12)
         assertEquals("各位，请祈祷B站不要倒闭吧", r.text); assertTrue(r.usable)
