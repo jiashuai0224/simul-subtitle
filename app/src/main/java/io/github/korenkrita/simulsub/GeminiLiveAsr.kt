@@ -49,7 +49,7 @@ class GeminiLiveAsr(
     /** Called by the audio capture thread. Input is 16 kHz mono float PCM in [-1, 1]. */
     override fun sendAudio(frame: FloatArray) {
         if (!running.get() || frame.isEmpty()) return
-        if (connectedAt > 0 && System.currentTimeMillis() - connectedAt > MAX_SESSION_MS) {
+        if (ready && connectedAt > 0 && System.currentTimeMillis() - connectedAt > MAX_SESSION_MS) {
             reconnect("session refresh")
             return
         }
