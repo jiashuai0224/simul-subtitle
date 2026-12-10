@@ -126,6 +126,7 @@ class CaptionSessionTest {
         /** read up to [n] samples; the rest waits until [more] is counted down */
         @Volatile var gateAt = Int.MAX_VALUE
         val more = CountDownLatch(1)
+        val gated = CountDownLatch(1)
         private var pos = 0
         private val cancelled = CountDownLatch(1)
         @Volatile var closed = false
@@ -137,7 +138,7 @@ class CaptionSessionTest {
                 if (endsByItself) return -1
                 cancelled.await(); return -1
             }
-            if (pos >= gateAt) more.await()
+            if (pos >= gateAt) { gated.countDown(); more.await() }
             System.arraycopy(samples, pos, frame, 0, frame.size); pos += frame.size
             return t0 + pos * 1000L / 16_000
         }
@@ -322,15 +323,17 @@ class CaptionSessionTest {
             gateAt = ((0.5f + 1.5f) * 16_000).toInt()
         }
         val host = FakeHost(audio)
+        host.prefs.keepTranscript = true
         val session = CaptionSession(host)
         host.post { session.start() }
-        assertTrue("local ASR did not see the active utterance", host.inAsr.await(10, TimeUnit.SECONDS))
+        assertTrue("audio source did not reach the active-speech gate", audio.gated.await(10, TimeUnit.SECONDS))
         host.post { session.stop() }
         // Release the fake source's gated read; the session sees stop and flushes without needing a silence tail.
         audio.more.countDown()
         assertTrue(host.released.await(10, TimeUnit.SECONDS))
-        host.settle()
-        assertTrue(host.lines.toString(), host.lines.any { it.isFinal && it.ja == "テスト" && it.zh == "译文" })
+        val transcript = Transcript.list(logs).single().readText()
+        assertTrue(transcript, transcript.contains("テスト"))
+        assertTrue(transcript, transcript.contains("译文"))
     }
 
     @Test
