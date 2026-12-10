@@ -18,6 +18,7 @@ data class AsrJob(
     val timeEstimated: Boolean = false,
     /** a draft cut at a pause: everything the speaker said before it; the segmenter asks whether it is finished */
     val endOfSpeech: Boolean = false,
+    val audioDurationMs: Long? = null,
 )
 
 data class Caption(
@@ -385,6 +386,38 @@ class Pipeline(
                 "pending_final_audio_ms" to pendingAudio, "limit_audio_ms" to maxPendingAudioMs))
             onOverload()
         }
+        return true
+    }
+
+    /** Submit streamed ASR text directly to the existing MT queue. */
+    fun submitRecognizedText(text: String, isFinal: Boolean, segmentId: Long, revision: Int,
+        audioEndAt: Long, audioMs: Long, timeEstimated: Boolean = true): Boolean {
+        val ja = text.trim()
+        if (ja.none { it.isLetterOrDigit() }) return false
+        val now = clock()
+        val duration = audioMs.coerceAtLeast(1)
+        val job = AsrJob(segmentId, revision, isFinal, FloatArray(0), audioEndAt,
+            timeEstimated, audioDurationMs = duration)
+        val asrStartAt = audioEndAt.takeIf { it > 0 } ?: now
+        val q = Queued(job, asrStartAt)
+        val setup = setupOf(segmentId)
+        var backlog = 0
+        synchronized(lock) {
+            if (!running || failed || (overloaded && !isFinal)) return false
+            if (isFinal) {
+                if (segmentId > lastFinalSeg) lastFinalSeg = segmentId
+                pendingFinalAudioMs += duration
+                if (pendingFinalAudioMs > maxPendingAudioMs) overloaded = true
+            }
+            mtQueue.removeIf { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
+            mtQueue.addLast(MtJob(q, ja, asrStartAt, now, setup))
+            backlog = pendingFinals()
+        }
+        log(mapOf("ev" to "stream_asr_submit", "seg" to segmentId, "rev" to revision,
+            "final" to isFinal, "audio_ms" to duration, "chars" to ja.length,
+            "recognition_latency_ms" to (now - asrStartAt).coerceAtLeast(0), "pending_finals" to backlog))
+        if (isFinal) forget(segmentId)
+        onBacklog(backlog)
         return true
     }
 
@@ -937,7 +970,7 @@ class Pipeline(
         )
     }
 
-    private fun audioMs(job: AsrJob) = job.samples.size * 1000L / sampleRate
+    private fun audioMs(job: AsrJob) = job.audioDurationMs ?: (job.samples.size * 1000L / sampleRate)
 
     /**
      * A draft only updates the live line. Skip it when drafts are off, or when a final is waiting for ASR or MT:
