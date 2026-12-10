@@ -362,7 +362,11 @@ class Pipeline(
         var pendingAudio = 0L
         var didOverload = false
         synchronized(lock) {
-            if (!running || overloaded || failed) return false
+            val duration = audioMs(job)
+            val mayFlushFinal = job.isFinal && !draining &&
+                pendingFinalAudioMs + duration <= maxPendingAudioMs + FINAL_RESERVE_MS
+            if (!running || failed || (overloaded && !mayFlushFinal)) return false
+            val wasOverloaded = overloaded
             // A sentence-end candidate is a question the Segmenter is waiting on: a plain draft must not evict it,
             // only a newer candidate or the final (which ends the wait) may.
             val evicts = job.isFinal || job.endOfSpeech
@@ -378,7 +382,7 @@ class Pipeline(
             asrDepth = asrQueue.size
             mtDepth = mtQueue.size
             pendingAudio = pendingFinalAudioMs
-            didOverload = overloaded
+            didOverload = overloaded && !wasOverloaded
         }
         log(mapOf("ev" to "pipeline_submit", "seg" to job.segmentId, "rev" to job.revision,
             "final" to job.isFinal, "eos" to job.endOfSpeech, "audio_ms" to audioMs(job),
@@ -419,7 +423,7 @@ class Pipeline(
         var skipDraft = false
         synchronized(lock) {
             val mayFlushCurrentStreamFinal = isFinal && !draining &&
-                pendingFinalAudioMs + duration <= maxPendingAudioMs + STREAM_FINAL_RESERVE_MS
+                pendingFinalAudioMs + duration <= maxPendingAudioMs + FINAL_RESERVE_MS
             if (!running || failed || (overloaded && !mayFlushCurrentStreamFinal)) return false
             val wasOverloaded = overloaded
             // Match the offline path's draft growth gate: do not issue repeated cloud MT requests for
