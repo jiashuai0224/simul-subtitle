@@ -1219,6 +1219,17 @@ class CaptionBoard(private var minFinals: Int = DEFAULT_SENTENCES, private var m
         return removed
     }
 
+    /**
+     * Retract only the current draft for [segmentId]. A committed final is never removed by this operation.
+     * @return true only when that exact segment's draft was present and removed.
+     */
+    @Synchronized
+    fun clearDraft(segmentId: Long): Boolean {
+        if (draft?.segmentId != segmentId) return false
+        draft = null
+        return true
+    }
+
     /** finals oldest first, then the draft (if any) */
     @Synchronized
     fun snapshot(): List<Caption> = finals.toList() + listOfNotNull(draft)
