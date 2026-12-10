@@ -248,13 +248,19 @@ class GeminiLiveAsr(
                         }.orEmpty()
                     }
                     val remaining = stripCommittedPrefix(carrySnapshot)
-                    if (remaining.isNotEmpty()) listener.onInterim(remaining)
+                    // Explicitly retract the old draft when this final consumed the whole hypothesis. The
+                    // session scopes that empty update to the active segment and protects rejected finals.
+                    listener.onInterim(remaining)
                     deliveredFinal = true
                 }
             }
-            if (!deliveredFinal && interim.isNotEmpty()) {
-                val visible = stripCommittedPrefix(interim)
-                if (visible.isNotEmpty()) listener.onInterim(visible)
+            if (!deliveredFinal) {
+                // A repeated final may add no delta but still confirm the currently visible interim snapshot.
+                // Send its remaining tail, or an empty hypothesis when the snapshot is fully committed.
+                val snapshot = if (interim.isNotEmpty()) interim
+                    else if (final.isNotEmpty()) lastInterimSnapshot else ""
+                if (snapshot.isNotEmpty()) listener.onInterim(stripCommittedPrefix(snapshot))
+                else if (final.isNotEmpty()) listener.onInterim("")
             }
             if (content.optBoolean("turnComplete")) {
                 listener.onTurnComplete()
