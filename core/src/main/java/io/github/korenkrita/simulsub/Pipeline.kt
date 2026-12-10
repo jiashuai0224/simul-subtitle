@@ -402,8 +402,13 @@ class Pipeline(
         val q = Queued(job, asrStartAt)
         val setup = setupOf(segmentId)
         var backlog = 0
+        var depth = 0
+        var pendingAudio = 0L
+        var didOverload = false
         synchronized(lock) {
-            if (!running || failed || (overloaded && !isFinal)) return false
+            val mayFlushFinal = isFinal && pendingFinalAudioMs + duration <= maxPendingAudioMs + 5_000L
+            if (!running || failed || (overloaded && !mayFlushFinal)) return false
+            val wasOverloaded = overloaded
             if (isFinal) {
                 if (segmentId > lastFinalSeg) lastFinalSeg = segmentId
                 pendingFinalAudioMs += duration
@@ -412,12 +417,21 @@ class Pipeline(
             mtQueue.removeIf { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
             mtQueue.addLast(MtJob(q, ja, asrStartAt, now, setup))
             backlog = pendingFinals()
+            depth = mtQueue.size
+            pendingAudio = pendingFinalAudioMs
+            didOverload = overloaded && !wasOverloaded
         }
         log(mapOf("ev" to "stream_asr_submit", "seg" to segmentId, "rev" to revision,
             "final" to isFinal, "audio_ms" to duration, "chars" to ja.length,
-            "recognition_latency_ms" to (now - asrStartAt).coerceAtLeast(0), "pending_finals" to backlog))
+            "recognition_latency_ms" to (now - asrStartAt).coerceAtLeast(0),
+            "mt_queue" to depth, "pending_finals" to backlog, "pending_final_audio_ms" to pendingAudio))
         if (isFinal) forget(segmentId)
         onBacklog(backlog)
+        if (didOverload) {
+            log(mapOf("ev" to "pipeline_overload", "seg" to segmentId, "pending_finals" to backlog,
+                "pending_final_audio_ms" to pendingAudio, "limit_audio_ms" to maxPendingAudioMs))
+            onOverload()
+        }
         return true
     }
 
