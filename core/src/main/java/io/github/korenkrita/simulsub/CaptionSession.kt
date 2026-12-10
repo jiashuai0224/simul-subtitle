@@ -609,6 +609,8 @@ class CaptionSession(private val host: SessionHost) {
             var liveSegmentId = 0L
             var liveRevision = 0
             var liveInterim = ""
+            // A final refused by the bounded pipeline reserve must survive later interim snapshots.
+            var liveFinalRejected = false
             var liveAudioEndAt = 0L
             var liveAudioSamples = 0L
             var liveAudioEstimated = true
@@ -621,6 +623,13 @@ class CaptionSession(private val host: SessionHost) {
                         cloudOutputSeen.set(true)
                         synchronized(callbackLock) {
                             if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
+                            if (liveFinalRejected) {
+                                // Gemini sends only the unconfirmed tail after a committed prefix. Keep it
+                                // attached to the rejected final instead of replacing that final with the tail.
+                                liveInterim += text.trim()
+                                liveRevision++
+                                return@synchronized
+                            }
                             liveInterim = text.trim()
                             liveRevision++
                             pl.submitRecognizedText(liveInterim, false, liveSegmentId, liveRevision,
@@ -638,18 +647,21 @@ class CaptionSession(private val host: SessionHost) {
                                 // uninterrupted speaker no longer has to wait for turnComplete to see translation.
                                 val segment = liveSegmentId
                                 val revision = liveRevision
-                                val accepted = pl.submitRecognizedText(part, true, segment, revision,
+                                val finalText = if (liveFinalRejected) liveInterim + part else part
+                                val accepted = pl.submitRecognizedText(finalText, true, segment, revision,
                                     liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveAudioEstimated)
                                 if (accepted) {
                                     liveSegmentId = 0L
                                     liveRevision = 0
                                     liveInterim = ""
+                                    liveFinalRejected = false
                                     liveAudioSamples = 0L
                                     liveInSpeech = false
                                 } else {
                                     // Never erase the only copy of a confirmed transcript when overload/drain
                                     // closes the bounded streaming-final reserve. turnComplete gets one more chance.
-                                    liveInterim = part
+                                    liveInterim = finalText
+                                    liveFinalRejected = true
                                     log?.write(mapOf("ev" to "stream_final_submit_rejected", "seg" to segment,
                                         "rev" to revision, "chars" to part.length,
                                         "audio_ms" to (liveAudioSamples * 1000L / 16_000L)))
@@ -683,6 +695,7 @@ class CaptionSession(private val host: SessionHost) {
                                 liveSegmentId = 0L
                                 liveRevision = 0
                                 liveInterim = ""
+                                liveFinalRejected = false
                                 liveAudioSamples = 0L
                                 liveInSpeech = false
                             }
