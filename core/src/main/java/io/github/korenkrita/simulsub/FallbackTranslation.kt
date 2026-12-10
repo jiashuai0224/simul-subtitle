@@ -2,7 +2,7 @@ package io.github.korenkrita.simulsub
 
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -54,7 +54,7 @@ private class GoogleTranslateHttp {
         .callTimeout(8, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
-    private val active = AtomicReference<Call?>()
+    private val active = ConcurrentHashMap.newKeySet<Call>()
     private val cancelled = AtomicBoolean(false)
 
     fun translate(text: String, source: String, target: String): MtResult {
@@ -67,7 +67,7 @@ private class GoogleTranslateHttp {
             .addQueryParameter("q", text)
             .build()
         val call = client.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").get().build())
-        active.set(call)
+        active.add(call)
         if (cancelled.get()) call.cancel()
         return try {
             call.execute().use { response ->
@@ -99,13 +99,13 @@ private class GoogleTranslateHttp {
                 error = if (cancelled.get()) "cancelled" else t.javaClass.simpleName,
                 engine = GoogleTranslateMt.ENGINE)
         } finally {
-            active.compareAndSet(call, null)
+            active.remove(call)
         }
     }
 
     fun cancel() {
         cancelled.set(true)
-        active.getAndSet(null)?.cancel()
+        active.toList().forEach { it.cancel() }
     }
 }
 
