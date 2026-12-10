@@ -689,7 +689,7 @@ class CaptionSession(private val host: SessionHost) {
                         if (job.isFinal) replayedLocalRevision.remove(job.segmentId)
                     } else {
                         localCache[job.segmentId] = job.copy(samples = job.samples.copyOf())
-                        while (localCache.size > 8) localCache.pollFirstEntry()
+                        while (localCache.size > 3) localCache.pollFirstEntry()
                     }
                 }
                 if (submitLocal) pl.submit(job.copy(segmentId = id))
