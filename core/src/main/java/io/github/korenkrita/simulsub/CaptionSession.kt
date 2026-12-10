@@ -585,7 +585,14 @@ class CaptionSession(private val host: SessionHost) {
                         }
                     }
                     override fun onFinal(text: String) {
-                        if (!localFallback.get() && text.isNotBlank()) synchronized(callbackLock) { liveFinal.append(text.trim()) }
+                        val part = text.trim()
+                        if (!localFallback.get() && part.isNotEmpty()) synchronized(callbackLock) {
+                            val previous = liveFinal.lastOrNull()
+                            val first = part.first()
+                            fun latinWord(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9'
+                            if (previous != null && latinWord(previous) && latinWord(first)) liveFinal.append(' ')
+                            liveFinal.append(part)
+                        }
                     }
                     override fun onTurnComplete() {
                         if (localFallback.get()) return
