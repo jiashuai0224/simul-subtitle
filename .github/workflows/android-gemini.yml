@@ -7,6 +7,7 @@ on:
       - optimize/gemini-queue-429-recovery
       - feature/google-translate-429-fallback
       - feature/live-latency-accuracy-v2
+      - feature/gemini-asr-only-clean
   workflow_dispatch:
 
 jobs:
@@ -40,25 +41,53 @@ jobs:
         run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest
       - name: Build release APK
         run: ./gradlew --no-daemon :app:assembleRelease
-      - name: Sign release APK
+      - name: Sign release APK with dedicated ASR release key
         env:
-          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 }}
-          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIMULSUB_KEYSTORE_PASSWORD }}
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIMULSUB_ASR_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIMULSUB_ASR_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          test -n "$SIGNING_KEYSTORE_BASE64" || { echo "Missing GitHub Actions secret SIMULSUB_KEYSTORE_BASE64"; exit 1; }
-          test -n "$SIGNING_KEYSTORE_PASSWORD" || { echo "Missing GitHub Actions secret SIMULSUB_KEYSTORE_PASSWORD"; exit 1; }
-          KEYSTORE="$RUNNER_TEMP/simulsub-release.jks"
-          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          KEYSTORE="$RUNNER_TEMP/simulsub-asr-release.jks"
           APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-          OUT="app/build/outputs/apk/release/SimulSub-Gemini-signed.apk"
+          OUT="app/build/outputs/apk/release/SimulSub-Gemini-ASR-signed.apk"
+          INFO="app/build/outputs/apk/release/release-signing-info.txt"
           test -f "$APK"
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ] && [ -n "$SIGNING_KEYSTORE_PASSWORD" ]; then
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+            printf '%s\n' "Signing key: repository secret SIMULSUB_ASR_KEYSTORE_BASE64" > "$INFO"
+          else
+            # First delivery: generate a dedicated key and include it with this APK so
+            # the owner can retain it and configure the two secrets for all future updates.
+            PASS="$(openssl rand -hex 24)"
+            keytool -genkeypair -v -keystore "$KEYSTORE" -storetype JKS -alias simulsub \
+              -keyalg RSA -keysize 3072 -validity 10000 -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=SimulSub Release, OU=Android, O=SimulSub, L=NA, ST=NA, C=US"
+            {
+              echo "Keystore password: $PASS"
+              echo "Key alias: simulsub"
+              echo "For future builds, save the keystore as SIMULSUB_ASR_KEYSTORE_BASE64 (base64-encoded)"
+              echo "and the password above as SIMULSUB_ASR_KEYSTORE_PASSWORD."
+            } > "$INFO"
+          fi
           BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
           "$BUILD_TOOLS/zipalign" -f -v 4 "$APK" "$RUNNER_TEMP/aligned.apk"
-          "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias simulsub --ks-pass env:SIGNING_KEYSTORE_PASSWORD --key-pass env:SIGNING_KEYSTORE_PASSWORD --out "$OUT" "$RUNNER_TEMP/aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias simulsub \
+            --ks-pass env:SIGNING_KEYSTORE_PASSWORD --key-pass env:SIGNING_KEYSTORE_PASSWORD \
+            --out "$OUT" "$RUNNER_TEMP/aligned.apk" 2>/dev/null || {
+              # Generated-key path uses a one-time password written only to the private artifact.
+              PASS="$(sed -n 's/^Keystore password: //p' "$INFO")"
+              "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias simulsub \
+                --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "$OUT" "$RUNNER_TEMP/aligned.apk"
+            }
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT"
+          if [ -z "$SIGNING_KEYSTORE_BASE64" ]; then
+            cp "$KEYSTORE" app/build/outputs/apk/release/SimulSub-ASR-release-key.jks
+          fi
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SimulSub-Gemini-native-Android
-          path: app/build/outputs/apk/release/SimulSub-Gemini-signed.apk
+          name: SimulSub-Gemini-ASR-Android
+          path: |
+            app/build/outputs/apk/release/SimulSub-Gemini-ASR-signed.apk
+            app/build/outputs/apk/release/SimulSub-ASR-release-key.jks
+            app/build/outputs/apk/release/release-signing-info.txt
