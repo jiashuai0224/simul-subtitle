@@ -1560,20 +1560,25 @@ class PipelineTest {
     @Test
     fun clearingAnInterimRemovesOnlyTheMatchingDraftAndKeepsFinalHistory() {
         val board = CaptionBoard()
-        fun caption(segment: Long, final: Boolean, text: String) = Caption(
-            segment, 1, final, "原文$text", "译文$text",
+        fun caption(segment: Long, revision: Int, final: Boolean, text: String) = Caption(
+            segment, revision, final, "原文$text", "译文$text",
             Timing(0, 0, 0, 0, 0, 0, 0),
         )
-        assertTrue(board.accept(caption(10, true, "已完成")))
-        assertTrue(board.accept(caption(11, false, "临时内容")))
-        assertTrue(board.clearDraft(11))
+        assertTrue(board.accept(caption(10, 1, true, "已完成")))
+        assertTrue(board.accept(caption(11, 1, false, "临时内容")))
+        assertTrue(board.clearDraft(11, 2))
         assertEquals(listOf(10L), board.snapshot().map { it.segmentId })
         assertTrue(board.snapshot().single().isFinal)
-        assertFalse("clearing a final segment must not remove history", board.clearDraft(10))
+        assertFalse("late MT from a retracted revision must not resurrect the draft",
+            board.accept(caption(11, 1, false, "过期译文")))
+        assertTrue("a genuinely newer interim may be shown",
+            board.accept(caption(11, 3, false, "更新临时内容")))
+        assertTrue(board.clearDraft(11, 4))
+        assertFalse("clearing a final segment must not remove history", board.clearDraft(10, 2))
         assertEquals(listOf(10L), board.snapshot().map { it.segmentId })
 
-        assertTrue(board.accept(caption(12, false, "新临时内容")))
-        assertFalse("an old segment cannot clear a newer draft", board.clearDraft(11))
+        assertTrue(board.accept(caption(12, 1, false, "新临时内容")))
+        assertFalse("an old segment cannot clear a newer draft", board.clearDraft(11, 5))
         assertEquals(listOf(10L, 12L), board.snapshot().map { it.segmentId })
     }
 
