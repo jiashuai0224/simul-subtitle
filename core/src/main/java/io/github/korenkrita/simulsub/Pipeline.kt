@@ -404,6 +404,9 @@ class Pipeline(
         val job = AsrJob(segmentId, revision, isFinal, FloatArray(0), audioEndAt, timeEstimated,
             audioDurationMs = duration)
         val submitted = clock()
+        // For streamed text, the recognizer has already been listening since audioEndAt. Attribute that elapsed
+        // time to ASR latency (not MT queue time), keeping the existing timing dashboard meaningful.
+        val asrStartAt = audioEndAt.takeIf { it > 0 } ?: submitted
         val setup = setupOf(segmentId)
         var backlog = 0
         var depth = 0
@@ -427,7 +430,7 @@ class Pipeline(
                 }
                 replaced = mtQueue.count { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
                 mtQueue.removeIf { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
-                mtQueue.addLast(MtJob(Queued(job, submitted), ja, submitted, submitted, setup))
+                mtQueue.addLast(MtJob(Queued(job, asrStartAt), ja, asrStartAt, submitted, setup))
                 backlog = pendingFinals()
                 depth = mtQueue.size
                 pendingAudio = pendingFinalAudioMs
@@ -440,6 +443,7 @@ class Pipeline(
         }
         log(mapOf("ev" to "stream_asr_submit", "seg" to segmentId, "rev" to revision,
             "final" to isFinal, "audio_ms" to audioMs(job), "chars" to ja.length,
+            "recognition_latency_ms" to (submitted - asrStartAt).coerceAtLeast(0),
             "mt_queue" to depth, "pending_finals" to backlog, "pending_final_audio_ms" to pendingAudio,
             "replaced_drafts" to replaced))
         if (isFinal) forget(segmentId)
