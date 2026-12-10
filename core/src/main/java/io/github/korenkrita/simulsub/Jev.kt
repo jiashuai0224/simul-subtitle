@@ -320,10 +320,19 @@ class Jev(
          */
         fun redact(body: String, secret: String): String {
             if (secret.isEmpty()) return body
-            val alt = secret.toList().joinToString("") { c: Char ->
-                val u = "%04x".format(c.code)
-                val esc = when (c) { '"' -> "|\\\\\""; '\\' -> "|\\\\\\\\"; '/' -> "|\\\\/"; else -> "" }
-                "(?:${Regex.escape(c.toString())}|\\\\u(?i:$u)$esc)"
+            // Match a JSON character in literal form or as a JSON escape. Regex.escape keeps
+            // the backslash in "\uXXXX" literal; only the hexadecimal digits are case-insensitive.
+            val alt = secret.toList().joinToString("") { c ->
+                val literal = Regex.escape(c.toString())
+                val unicode = "(?i:\${Regex.escape("\\u%04x".format(c.code))})"
+                val shortEscape = when (c) {
+                    '"' -> Regex.escape("\\\"")
+                    '\\' -> Regex.escape("\\\\")
+                    '/' -> Regex.escape("\\/")
+                    else -> null
+                }
+                val choices = listOfNotNull(literal, unicode, shortEscape)
+                "(?:\${choices.joinToString("|")})"
             }
             return body.replace(Regex(alt), "***")
         }
