@@ -237,7 +237,7 @@ class GeminiLiveAsr(
         const val DEFAULT_MODEL = "models/gemini-3.5-transcribe-live"
         private const val TAG = "SimulSubGeminiAsr"
         private const val MAX_SESSION_MS = 170_000L
-        private const val MAX_BUFFERED_CHUNKS = 50
+        private const val MAX_BUFFERED_CHUNKS = 120
         private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
     }
 }

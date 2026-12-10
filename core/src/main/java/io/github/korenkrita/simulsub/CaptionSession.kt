@@ -635,7 +635,7 @@ class CaptionSession(private val host: SessionHost) {
             }.getOrNull()
             liveForClose = liveClient
             if (liveClient != null) {
-                // GeminiLiveAsr buffers up to five seconds during the initial handshake; keep local output disabled
+                // GeminiLiveAsr buffers up to twelve seconds during the initial handshake; keep local output disabled
                 // until a real connection error so the same speech is never sent through both recognizers.
                 localFallback.set(false)
                 runCatching { liveClient.start() }.onFailure {
