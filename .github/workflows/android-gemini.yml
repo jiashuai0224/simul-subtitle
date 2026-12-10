@@ -5,6 +5,7 @@ on:
       - feature/gemini-native-api
       - optimize/gemini-queue-429-recovery
       - feature/google-translate-429-fallback
+      - feature/live-latency-accuracy-v2
   workflow_dispatch:
 
 jobs:
