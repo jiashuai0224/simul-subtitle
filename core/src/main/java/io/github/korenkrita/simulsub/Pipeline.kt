@@ -410,20 +410,33 @@ class Pipeline(
         var pendingAudio = 0L
         var didOverload = false
         var replaced = 0
+        var skipDraft = false
         synchronized(lock) {
             if (!running || overloaded || failed) return false
-            if (isFinal) {
-                if (segmentId > lastFinalSeg) lastFinalSeg = segmentId
-                pendingFinalAudioMs += audioMs(job)
-                if (pendingFinalAudioMs > maxPendingAudioMs) overloaded = true
+            // Match the offline path's draft growth gate: do not issue repeated cloud MT requests for
+            // unchanged/near-identical rolling hypotheses. Finals are never gated.
+            if (!isFinal) {
+                val previous = sentDraft[segmentId]
+                if (previous != null && newChars(previous, ja) < DRAFT_MIN_NEW_CHARS) skipDraft = true
             }
-            replaced = mtQueue.count { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
-            mtQueue.removeIf { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
-            mtQueue.addLast(MtJob(Queued(job, submitted), ja, submitted, submitted, setup))
-            backlog = pendingFinals()
-            depth = mtQueue.size
-            pendingAudio = pendingFinalAudioMs
-            didOverload = overloaded
+            if (!skipDraft) {
+                if (isFinal) {
+                    if (segmentId > lastFinalSeg) lastFinalSeg = segmentId
+                    pendingFinalAudioMs += audioMs(job)
+                    if (pendingFinalAudioMs > maxPendingAudioMs) overloaded = true
+                }
+                replaced = mtQueue.count { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
+                mtQueue.removeIf { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
+                mtQueue.addLast(MtJob(Queued(job, submitted), ja, submitted, submitted, setup))
+                backlog = pendingFinals()
+                depth = mtQueue.size
+                pendingAudio = pendingFinalAudioMs
+                didOverload = overloaded
+            }
+        }
+        if (skipDraft) {
+            log(mapOf("ev" to "stream_asr_draft_skipped", "seg" to segmentId, "rev" to revision, "chars" to ja.length))
+            return true
         }
         log(mapOf("ev" to "stream_asr_submit", "seg" to segmentId, "rev" to revision,
             "final" to isFinal, "audio_ms" to audioMs(job), "chars" to ja.length,
