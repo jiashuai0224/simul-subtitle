@@ -116,6 +116,7 @@ class GeminiLiveAsr(
                 if (socket === webSocket) {
                     ready = false
                     socket = null
+                    synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
                     scheduleReconnect("连接关闭：$code $reason")
                 }
             }
@@ -124,6 +125,7 @@ class GeminiLiveAsr(
                 if (socket == null || socket === webSocket) {
                     ready = false
                     socket = null
+                    synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
                     val suffix = response?.let { " HTTP ${it.code}" }.orEmpty()
                     listener.onError("Gemini 连接中断：${t.message ?: "网络错误"}$suffix")
                     scheduleReconnect("连接失败")
@@ -217,6 +219,12 @@ class GeminiLiveAsr(
 
     private fun normalize(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
+    private fun resetTranscriptState() {
+        lastFinalSnapshot = ""
+        finalCommittedPrefix = ""
+        lastInterimSnapshot = ""
+    }
+
     private fun appendTranscript(previous: String, next: String): String {
         if (previous.isEmpty()) return next
         if (next.isEmpty()) return previous
@@ -246,9 +254,7 @@ class GeminiLiveAsr(
     @Synchronized private fun reconnect(reason: String) {
         if (!running.get()) return
         ready = false
-        lastFinalSnapshot = ""
-        finalCommittedPrefix = ""
-        lastInterimSnapshot = ""
+        resetTranscriptState()
         synchronized(audioLock) { pendingAudio.clear() }
         val old = socket
         socket = null
