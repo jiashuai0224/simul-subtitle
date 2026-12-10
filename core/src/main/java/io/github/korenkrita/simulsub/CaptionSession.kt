@@ -569,6 +569,7 @@ class CaptionSession(private val host: SessionHost) {
             val liveFinal = StringBuilder()
             var liveAudioEndAt = 0L
             var liveAudioSamples = 0L
+            var activeLocalSegmentId = -1L
             val liveClient = runCatching {
                 models.createLiveAsr(object : LiveAsr.Listener {
                     override fun onInterim(text: String) {
@@ -606,6 +607,13 @@ class CaptionSession(private val host: SessionHost) {
                         setStatus(message)
                     }
                     override fun onError(message: String) {
+                        synchronized(callbackLock) {
+                            // If Gemini had only shown a rolling draft, let local ReazonSpeech finalize that same
+                            // board segment instead of creating a duplicate line for the same utterance.
+                            if (liveSegmentId > 0 && activeLocalSegmentId >= 0) {
+                                localIds[activeLocalSegmentId] = liveSegmentId
+                            }
+                        }
                         fallbackLocked.set(true)
                         localFallback.set(true)
                         setStatus("⚠ Gemini 识别暂不可用，已切换本地 ReazonSpeech：${message}")
@@ -630,13 +638,21 @@ class CaptionSession(private val host: SessionHost) {
             val seg = Segmenter({ job ->
                 val id = localIds.computeIfAbsent(job.segmentId) { nextSegmentId.incrementAndGet() }
                 if (localFallback.get()) pl.submit(job.copy(segmentId = id))
-                if (job.isFinal) localIds.remove(job.segmentId)
+                if (job.isFinal) {
+                    localIds.remove(job.segmentId)
+                    synchronized(callbackLock) {
+                        if (activeLocalSegmentId == job.segmentId) activeLocalSegmentId = -1L
+                    }
+                }
             }, endSilenceMs = 350, draftEveryMs = 500, minDraftMs = 400,
                 minFinalMs = MIN_FINAL_MS, maxHoldSilenceMs = 1_500,
                 maxUtteranceMs = if (jevActive) JEV_MAX_UTTERANCE_MS else PLAIN_MAX_UTTERANCE_MS,
                 hintWaitMs = if (jevActive) JEV_WAIT_MS else 0,
                 holdHint = { localId, revision -> localIds[localId]?.let { pl.holdHint(it, revision) } },
-                judged = { localId -> pl.judged(localIds.computeIfAbsent(localId) { nextSegmentId.incrementAndGet() }) },
+                judged = { localId ->
+                    synchronized(callbackLock) { activeLocalSegmentId = localId }
+                    pl.judged(localIds.computeIfAbsent(localId) { nextSegmentId.incrementAndGet() })
+                },
                 plainMaxUtteranceMs = PLAIN_MAX_UTTERANCE_MS,
                 askSilenceMs = JEV_ASK_SILENCE_MS,
                 earlyCutAfterMs = EARLY_CUT_AFTER_MS, earlyCutSilenceMs = EARLY_CUT_SILENCE_MS)
