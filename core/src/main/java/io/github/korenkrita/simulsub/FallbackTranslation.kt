@@ -16,8 +16,10 @@ import org.json.JSONArray
 class GoogleTranslateMt(
     private val source: Lang?,
     private val target: Target,
-    private val request: (String, String, String) -> MtResult? = GoogleTranslateHttp::translate,
+    private val request: ((String, String, String) -> MtResult?)? = null,
 ) : Mt {
+    private val http = GoogleTranslateHttp()
+
     override fun translate(prompt: String): MtResult? {
         val current = CURRENT.find(prompt)?.groupValues?.getOrNull(1)?.trim().orEmpty()
         if (current.isEmpty()) return MtResult("", 'f', null, null, http = 422,
@@ -31,21 +33,21 @@ class GoogleTranslateMt(
                 error = "backup target language unsupported", engine = ENGINE)
         }
         val sourceCode = source?.code ?: "auto"
-        val result = runCatching { request(current, sourceCode, targetCode) }.getOrNull()
-            ?: MtResult("", 'f', null, null, http = 502, error = "backup request failed", engine = ENGINE)
+        val result = (if (request != null) runCatching { request.invoke(current, sourceCode, targetCode) }.getOrNull()
+            else http.translate(current, sourceCode, targetCode)) ?: MtResult("", 'f', null, null, http = 502, error = "backup request failed", engine = ENGINE)
         return result.withEngine(ENGINE)
     }
 
-    override fun cancel() = Unit
+    override fun cancel() = http.cancel()
 
     companion object {
         const val ENGINE = "google_translate"
-        private val CURRENT = Regex("【当前句】\\s*\\n([\\s\\S]*?)\\n\\n")
+        private val CURRENT = Regex("【当前句】\\s*\\n([\\s\\S]*?)(?=\\n\\n【注意】|$)")
     }
 }
 
 /** Synchronous adapter with strict timeouts and cancellation; no credentials are sent. */
-private object GoogleTranslateHttp {
+private class GoogleTranslateHttp {
     private val client = OkHttpClient.Builder()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
