@@ -771,6 +771,40 @@ class MainActivity : Activity() {
         var box = group(root, "LLM API")
         renderByok(box, running)
 
+        // -- Gemini Live cloud speech recognition (separate from text translation)
+        box = group(root, "Gemini 云端语音识别")
+        val asrKey = prefs.geminiAsrKey
+        box.addView(label(if (asrKey != null) "API Key：已保存（…${asrKey.takeLast(4)}）" else "API Key：尚未设置"))
+        val asrKeyInput = android.widget.EditText(this).apply {
+            hint = if (asrKey != null) "粘贴新的 Gemini API Key 以替换" else "粘贴 Google AI Studio API Key"
+            isSingleLine = true; textSize = 16f; setTextColor(getColor(R.color.text))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        box.addView(asrKeyInput)
+        val asrKeyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        asrKeyRow.addView(MaterialButton(this, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+            text = "清除"; isEnabled = asrKey != null
+            setOnClickListener { prefs.geminiAsrKey = null; renderTranslate() }
+        })
+        asrKeyRow.addView(MaterialButton(this).apply {
+            text = "保存"
+            setOnClickListener {
+                val key = asrKeyInput.text.toString().trim()
+                when {
+                    key.isEmpty() -> Toast.makeText(this@MainActivity, "请先粘贴 Gemini API Key", Toast.LENGTH_LONG).show()
+                    !Jev.validKey(key) -> Toast.makeText(this@MainActivity, "API Key 格式不正确，请检查复制内容", Toast.LENGTH_LONG).show()
+                    else -> {
+                        prefs.geminiAsrKey = key
+                        Toast.makeText(this@MainActivity, if (running) "已保存，下次启动字幕时启用 Gemini 语音识别" else "Gemini 语音识别 Key 已加密保存", Toast.LENGTH_LONG).show()
+                        renderTranslate()
+                    }
+                }
+            }
+        })
+        box.addView(asrKeyRow)
+        box.addView(hint("设置后，Gemini Live 将作为主语音识别引擎，实时音频会发送到 Google；连接失败时自动回退到本地 ReazonSpeech。模型在云端运行，无需下载或额外打包模型文件。API Key 使用 Android Keystore 加密保存在本机，不写入诊断日志。"))
+
         box = group(root, "内容")
         box.addView(label("内容类型"))
         // the scenes: the built-ins and the user's own; 编辑 the one in use, 新建 another (a running session: from the

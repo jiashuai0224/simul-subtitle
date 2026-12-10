@@ -100,6 +100,10 @@ class CaptionService : Service(), SessionHost {
         return object : SpeechModels {
             override val asr: Asr = asr
             override fun vadProb(frame: FloatArray) = vad.prob(frame)
+            override fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? =
+                prefs.geminiAsrKey?.takeIf { it.isNotBlank() }?.let {
+                    GeminiLiveAsr(it, prefs.geminiAsrModel, listener)
+                }
             override fun release() { asr.release(); vad.release() }
         }
     }

@@ -388,6 +388,55 @@ class Pipeline(
         return true
     }
 
+    /**
+     * Submit text already recognized by a streaming ASR engine, bypassing offline ASR but preserving the MT workers,
+     * draft replacement, final ordering, backlog accounting and normal caption/history callbacks.
+     */
+    fun submitRecognizedText(
+        text: String, isFinal: Boolean, segmentId: Long, revision: Int,
+        audioEndAt: Long, audioMs: Long, timeEstimated: Boolean = true,
+    ): Boolean {
+        val ja = text.trim()
+        if (!hasText(ja)) return false
+        val duration = audioMs.coerceAtLeast(1)
+        val sampleCount = (duration * sampleRate / 1000L).coerceAtLeast(1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val job = AsrJob(segmentId, revision, isFinal, FloatArray(sampleCount), audioEndAt, timeEstimated)
+        val submitted = clock()
+        val setup = setupOf(segmentId)
+        var backlog = 0
+        var depth = 0
+        var pendingAudio = 0L
+        var didOverload = false
+        var replaced = 0
+        synchronized(lock) {
+            if (!running || overloaded || failed) return false
+            if (isFinal) {
+                if (segmentId > lastFinalSeg) lastFinalSeg = segmentId
+                pendingFinalAudioMs += audioMs(job)
+                if (pendingFinalAudioMs > maxPendingAudioMs) overloaded = true
+            }
+            replaced = mtQueue.count { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
+            mtQueue.removeIf { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
+            mtQueue.addLast(MtJob(Queued(job, submitted), ja, submitted, submitted, setup))
+            backlog = pendingFinals()
+            depth = mtQueue.size
+            pendingAudio = pendingFinalAudioMs
+            didOverload = overloaded
+        }
+        log(mapOf("ev" to "stream_asr_submit", "seg" to segmentId, "rev" to revision,
+            "final" to isFinal, "audio_ms" to audioMs(job), "chars" to ja.length,
+            "mt_queue" to depth, "pending_finals" to backlog, "pending_final_audio_ms" to pendingAudio,
+            "replaced_drafts" to replaced))
+        if (isFinal) forget(segmentId)
+        onBacklog(backlog)
+        if (didOverload) {
+            log(mapOf("ev" to "pipeline_overload", "seg" to segmentId, "pending_finals" to backlog,
+                "pending_final_audio_ms" to pendingAudio, "limit_audio_ms" to maxPendingAudioMs))
+            onOverload()
+        }
+        return true
+    }
+
     /** Runs a worker body; any exception puts the pipeline into the failed state instead of killing the process. */
     private fun guarded(body: () -> Unit) = Runnable {
         try {

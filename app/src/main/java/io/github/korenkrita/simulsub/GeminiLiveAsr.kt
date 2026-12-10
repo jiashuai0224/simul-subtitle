@@ -22,16 +22,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class GeminiLiveAsr(
     private val apiKey: String,
     private val model: String = DEFAULT_MODEL,
-    private val listener: Listener,
-) : Closeable {
-    interface Listener {
-        /** Rolling hypothesis for the live preview only; never persist this as a final sentence. */
-        fun onInterim(text: String)
-        /** Confirmed transcription from Gemini. It is safe to pass this into the translation queue. */
-        fun onFinal(text: String)
-        fun onStatus(message: String)
-        fun onError(message: String)
-    }
+    private val listener: LiveAsr.Listener,
+) : LiveAsr {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -46,13 +38,13 @@ class GeminiLiveAsr(
     @Volatile private var reconnectPending = false
     private var lastFinalSnapshot = ""
 
-    fun start() {
+    override fun start() {
         require(apiKey.isNotBlank()) { "请先填写 Gemini API Key" }
         if (running.compareAndSet(false, true)) connect()
     }
 
     /** Called by the audio capture thread. Input is 16 kHz mono float PCM in [-1, 1]. */
-    fun sendAudio(frame: FloatArray) {
+    override fun sendAudio(frame: FloatArray) {
         if (!running.get() || !ready || frame.isEmpty()) return
         if (System.currentTimeMillis() - connectedAt > MAX_SESSION_MS) {
             reconnect("session refresh")
@@ -152,6 +144,7 @@ class GeminiLiveAsr(
             }
             if (content.optBoolean("turnComplete")) {
                 lastFinalSnapshot = ""
+                listener.onTurnComplete()
                 listener.onInterim("")
             }
         } catch (t: Throwable) {

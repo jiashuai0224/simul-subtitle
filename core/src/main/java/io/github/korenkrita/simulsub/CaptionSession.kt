@@ -34,10 +34,25 @@ interface SessionPrefs {
 }
 
 /** The speech models a session runs on, released by its session thread when it ends. */
+interface LiveAsr : AutoCloseable {
+    interface Listener {
+        fun onInterim(text: String)
+        fun onFinal(text: String)
+        fun onTurnComplete()
+        fun onStatus(message: String)
+        fun onError(message: String)
+    }
+    fun start()
+    fun sendAudio(frame: FloatArray)
+    override fun close()
+}
+
 interface SpeechModels {
     val asr: Asr
     /** Silero VAD: the probability that [frame] is speech */
     fun vadProb(frame: FloatArray): Float
+    /** Optional cloud streaming ASR; null keeps the local ReazonSpeech path. */
+    fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? = null
     fun release()
 }
 
@@ -540,7 +555,73 @@ class CaptionSession(private val host: SessionHost) {
             // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
             // now cuts at 5 s rather than 7 s, reducing the worst-case wait during continuous speech.
             // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
-            val seg = Segmenter({ pl.submit(it) }, endSilenceMs = 350, draftEveryMs = 500, minDraftMs = 400,
+            val localFallback = java.util.concurrent.atomic.AtomicBoolean(true)
+            val nextSegmentId = java.util.concurrent.atomic.AtomicLong(0)
+            val localIds = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+            val callbackLock = Any()
+            var liveSegmentId = 0L
+            var liveRevision = 0
+            var liveInterim = ""
+            val liveFinal = StringBuilder()
+            var liveAudioEndAt = 0L
+            var liveAudioSamples = 0L
+            val live = runCatching {
+                models.createLiveAsr(object : LiveAsr.Listener {
+                    override fun onInterim(text: String) {
+                        if (text.isBlank()) return
+                        synchronized(callbackLock) {
+                            if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
+                            liveInterim = text.trim()
+                            liveRevision++
+                            pl.submitRecognizedText(liveInterim, false, liveSegmentId, liveRevision,
+                                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L)
+                        }
+                    }
+                    override fun onFinal(text: String) {
+                        if (text.isNotBlank()) synchronized(callbackLock) { liveFinal.append(text.trim()) }
+                    }
+                    override fun onTurnComplete() {
+                        synchronized(callbackLock) {
+                            val text = liveFinal.toString().trim().ifEmpty { liveInterim.trim() }
+                            if (text.isNotEmpty()) {
+                                if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
+                                liveRevision++
+                                pl.submitRecognizedText(text, true, liveSegmentId, liveRevision,
+                                    liveAudioEndAt, liveAudioSamples * 1000L / 16_000L)
+                            }
+                            liveSegmentId = 0L
+                            liveRevision = 0
+                            liveInterim = ""
+                            liveFinal.setLength(0)
+                            liveAudioSamples = 0L
+                        }
+                    }
+                    override fun onStatus(message: String) {
+                        if (message.contains("已就绪")) localFallback.set(false)
+                        setStatus(message)
+                    }
+                    override fun onError(message: String) {
+                        localFallback.set(true)
+                        setStatus("⚠ Gemini 识别暂不可用，已切换本地 ReazonSpeech：${message}")
+                    }
+                })
+            }.onFailure {
+                host.logWarn("Gemini Live ASR init failed; using local ASR", it)
+                setStatus("⚠ Gemini 初始化失败，使用本地 ReazonSpeech：${it.message}")
+            }.getOrNull()
+            if (live != null) {
+                localFallback.set(false)
+                runCatching { live.start() }.onFailure {
+                    localFallback.set(true)
+                    host.logWarn("Gemini Live ASR start failed; using local ASR", it)
+                    setStatus("⚠ Gemini 连接失败，使用本地 ReazonSpeech：${it.message}")
+                }
+            }
+            val seg = Segmenter({ job ->
+                val id = localIds.computeIfAbsent(job.segmentId) { nextSegmentId.incrementAndGet() }
+                if (localFallback.get()) pl.submit(job.copy(segmentId = id))
+                if (job.isFinal) localIds.remove(job.segmentId)
+            }, endSilenceMs = 350, draftEveryMs = 500, minDraftMs = 400,
                 minFinalMs = MIN_FINAL_MS, maxHoldSilenceMs = 1_500,
                 maxUtteranceMs = if (jevActive) JEV_MAX_UTTERANCE_MS else PLAIN_MAX_UTTERANCE_MS,
                 hintWaitMs = if (jevActive) JEV_WAIT_MS else 0, holdHint = pl::holdHint,
@@ -553,6 +634,8 @@ class CaptionSession(private val host: SessionHost) {
             var first = true
             var wasPaused = false
             var pausesSeen = 0
+            val geminiChunk = FloatArray(1_600) // 100 ms at 16 kHz
+            var geminiChunkUsed = 0
             while (!stopping && !overloaded && !failed) {
                 val capturedAt = src.read(frame)
                 if (capturedAt < 0) break // stopped, or the audio ended by itself
@@ -566,7 +649,27 @@ class CaptionSession(private val host: SessionHost) {
                 framesRead += f.size
                 val prob = models.vadProb(f)
                 val hal = !src.estimated
+                synchronized(callbackLock) {
+                    liveAudioEndAt = capturedAt
+                    liveAudioSamples += f.size
+                }
                 seg.accept(f, prob, capturedAt, estimated = !hal)
+                if (live != null) {
+                    var offset = 0
+                    while (offset < f.size) {
+                        val n = minOf(geminiChunk.size - geminiChunkUsed, f.size - offset)
+                        System.arraycopy(f, offset, geminiChunk, geminiChunkUsed, n)
+                        geminiChunkUsed += n
+                        offset += n
+                        if (geminiChunkUsed == geminiChunk.size) {
+                            runCatching { live.sendAudio(geminiChunk.copyOf()) }.onFailure {
+                                localFallback.set(true)
+                                host.logWarn("Gemini audio send failed; using local ASR", it)
+                            }
+                            geminiChunkUsed = 0
+                        }
+                    }
+                }
                 // once every ~5 s: proves audio arrives and what the VAD makes of it (silence vs. no capture)
                 var e = 0.0; for (x in f) e += x * x
                 statSq += e; statN += f.size; if (prob > statMaxP) statMaxP = prob
@@ -580,9 +683,11 @@ class CaptionSession(private val host: SessionHost) {
             if (stopping || overloaded) return null
             // a worker failed: the audio was ended for it; its end goes to the log (the message is the worker's)
             if (failed) { src.endReason(); return null }
+            if (live != null && geminiChunkUsed > 0) runCatching { live.sendAudio(geminiChunk.copyOf(geminiChunkUsed)) }
             seg.flush()
             return src.endReason()
         } finally {
+            runCatching { live?.close() }
             synchronized(cancelLock) { audio = null }
             src.close()
         }
