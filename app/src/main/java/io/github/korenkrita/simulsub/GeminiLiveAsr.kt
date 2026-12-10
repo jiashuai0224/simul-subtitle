@@ -171,6 +171,10 @@ class GeminiLiveAsr(
                         listener.onStatus("Gemini 网络暂时中断，正在自动重连…")
                         scheduleReconnect("连接失败")
                     } else {
+                        // Preserve the last cloud hypothesis before CaptionSession switches to local ASR.
+                        // Otherwise a permanent auth/model error can discard a visible draft that has no local
+                        // segment left to replay.
+                        listener.onTurnComplete()
                         synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
                         val suffix = " HTTP $code"
                         listener.onError("Gemini 连接中断：${t.message ?: "网络错误"}$suffix")
@@ -193,6 +197,9 @@ class GeminiLiveAsr(
                     reconnect("Gemini API HTTP $code")
                     listener.onStatus("Gemini 服务暂时不可用（$code），正在自动重连…")
                 } else {
+                    // Flush the last hypothesis before the listener enables local fallback.
+                    listener.onTurnComplete()
+                    resetTranscriptState()
                     listener.onError("Gemini API 错误 $code：$message")
                 }
                 return
