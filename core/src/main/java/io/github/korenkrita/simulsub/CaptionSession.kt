@@ -565,6 +565,7 @@ class CaptionSession(private val host: SessionHost) {
         }
         var liveForClose: LiveAsr? = null
         var localFallbackForClose: java.util.concurrent.atomic.AtomicBoolean? = null
+        var replayPreReadyOnFinish: (() -> Unit)? = null
         try {
             // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
             // now cuts at 5 s rather than 7 s, reducing the worst-case wait during continuous speech.
@@ -586,7 +587,25 @@ class CaptionSession(private val host: SessionHost) {
             val localCacheMaxSamples = 18L * 16_000L
             val replayedLocalRevision = java.util.concurrent.ConcurrentHashMap<Long, Int>()
             val geminiReadyOnce = java.util.concurrent.atomic.AtomicBoolean(false)
+            val cloudOutputSeen = java.util.concurrent.atomic.AtomicBoolean(false)
             val callbackLock = Any()
+            // If the user stops before Gemini has produced any transcript, finish the short local safety cache
+            // instead of silently throwing away speech captured during a slow initial handshake.
+            replayPreReadyOnFinish = {
+                if (!localFallback.get() && !cloudOutputSeen.get()) {
+                    val cached = synchronized(localCacheLock) {
+                        val items = localCache.values.map { it.copy(samples = it.samples.copyOf()) }
+                        localCache.clear()
+                        localCacheSamples = 0L
+                        items
+                    }
+                    if (cached.isNotEmpty()) {
+                        log?.write(mapOf("ev" to "gemini_pre_ready_local_replay", "segments" to cached.size,
+                            "audio_ms" to cached.sumOf { audioMs(it) }))
+                        cached.forEach { job -> pl.submit(job.copy(segmentId = nextSegmentId.incrementAndGet())) }
+                    }
+                }
+            }
             var liveSegmentId = 0L
             var liveRevision = 0
             var liveInterim = ""
@@ -599,6 +618,7 @@ class CaptionSession(private val host: SessionHost) {
                 models.createLiveAsr(object : LiveAsr.Listener {
                     override fun onInterim(text: String) {
                         if (localFallback.get() || text.isBlank()) return
+                        cloudOutputSeen.set(true)
                         synchronized(callbackLock) {
                             if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
                             liveInterim = text.trim()
@@ -609,7 +629,9 @@ class CaptionSession(private val host: SessionHost) {
                     }
                     override fun onFinal(text: String) {
                         val part = text.trim()
-                        if (!localFallback.get() && part.isNotEmpty()) synchronized(callbackLock) {
+                        if (!localFallback.get() && part.isNotEmpty()) {
+                            cloudOutputSeen.set(true)
+                            synchronized(callbackLock) {
                             if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
                             liveRevision++
                             // Confirmed Gemini deltas enter the normal final MT queue immediately; a long
@@ -621,6 +643,7 @@ class CaptionSession(private val host: SessionHost) {
                             liveInterim = ""
                             liveAudioSamples = 0L
                             liveInSpeech = false
+                            }
                         }
                     }
                     override fun onTurnComplete() {
@@ -629,6 +652,7 @@ class CaptionSession(private val host: SessionHost) {
                             // Some turns contain only an interim hypothesis and no inputTranscription final event.
                             val text = liveInterim.trim()
                             if (text.isNotEmpty()) {
+                                cloudOutputSeen.set(true)
                                 if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
                                 liveRevision++
                                 pl.submitRecognizedText(text, true, liveSegmentId, liveRevision,
@@ -816,7 +840,10 @@ class CaptionSession(private val host: SessionHost) {
         } finally {
             runCatching {
                 val live = liveForClose
-                if (live != null && localFallbackForClose?.get() == false) live.finish() else live?.close()
+                if (live != null && localFallbackForClose?.get() == false) {
+                    live.finish()
+                    replayPreReadyOnFinish?.invoke()
+                } else live?.close()
             }
             synchronized(cancelLock) { audio = null }
             src.close()
