@@ -155,6 +155,7 @@ class RateLimitFallbackMt(
             MtResult("", 'f', null, null, http = 0, error = t.javaClass.simpleName, engine = "primary")
         }
 
+        val transientReason = transientFailureReason(primaryResult)
         var recovered = false
         var delayMs = 0L
         synchronized<Unit>(lock) {
@@ -164,6 +165,13 @@ class RateLimitFallbackMt(
                     val seconds = Jev.retrySeconds(primaryResult.retryAfter, wallClock()) ?: DEFAULT_COOLDOWN_MS / 1000
                     val boundedSeconds = seconds.coerceAtLeast(MIN_COOLDOWN_MS / 1000)
                     delayMs = if (boundedSeconds > MAX_COOLDOWN_MS / 1000) MAX_COOLDOWN_MS else boundedSeconds * 1000
+                    cooldownUntil = clock() + delayMs
+                    announcedFallback = true
+                }
+                transientReason != null -> {
+                    // A dead socket or a 5xx must not occupy the only final-translation worker again and again.
+                    // Use the keyless backup now; let one request probe the primary after a short cooldown.
+                    delayMs = NETWORK_FAILURE_COOLDOWN_MS
                     cooldownUntil = clock() + delayMs
                     announcedFallback = true
                 }
@@ -184,6 +192,11 @@ class RateLimitFallbackMt(
                 "retry_after_present" to (primaryResult.retryAfter != null)))
             return useBackup(prompt, "http_429")
         }
+        if (transientReason != null) {
+            emit("mt_fallback_activated", mapOf("reason" to transientReason, "cooldown_ms" to delayMs,
+                "http" to primaryResult?.http, "error" to primaryResult?.error))
+            return useBackup(prompt, transientReason)
+        }
         if (primaryResult?.usable == true) {
             if (recovered) emit("mt_fallback_recovered", mapOf("engine" to "primary"))
             return primaryResult.withEngine("primary")
@@ -194,6 +207,23 @@ class RateLimitFallbackMt(
             return useBackup(prompt, "primary_probe_failed")
         }
         return primaryResult?.withEngine("primary")
+    }
+
+    /** Retry only failures that are plausibly transient. Bad URLs, cancellations and auth/validation errors
+     * stay visible instead of being hidden by an unrelated backup translation. */
+    private fun transientFailureReason(result: MtResult?): String? {
+        result ?: return null
+        val error = result.error.orEmpty()
+        if (error == "cancelled" || error == "bad url") return null
+        if (result.http == 0) {
+            return if (error.contains("timeout", ignoreCase = true)) "network_timeout" else "network_error"
+        }
+        if (result.http == 408 || result.http == 425) return "http_${result.http}"
+        if (result.http in 500..599) return "http_5xx"
+        if (error.contains("SocketTimeoutException", ignoreCase = true) ||
+            error.startsWith("deadline", ignoreCase = true) ||
+            error.startsWith("no content", ignoreCase = true)) return "network_timeout"
+        return null
     }
 
     private fun useBackup(prompt: String, reason: String): MtResult {
@@ -223,6 +253,8 @@ class RateLimitFallbackMt(
 
     companion object {
         const val DEFAULT_COOLDOWN_MS = 60_000L
+        /** Keep a transiently failing primary off the final worker's critical path for a short window. */
+        const val NETWORK_FAILURE_COOLDOWN_MS = 15_000L
         const val MIN_COOLDOWN_MS = 5_000L
         const val MAX_COOLDOWN_MS = 5 * 60_000L
         const val PROBE_FAILURE_COOLDOWN_MS = 30_000L
