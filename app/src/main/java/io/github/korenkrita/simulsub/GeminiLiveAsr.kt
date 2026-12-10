@@ -239,8 +239,15 @@ class GeminiLiveAsr(
                     finalCommittedPrefix = appendTranscript(finalCommittedPrefix, delta)
                     listener.onFinal(delta)
                     // A single server message can carry both a confirmed prefix and a newer interim tail.
-                    // Re-publish only the uncommitted tail so it starts a fresh caption segment.
-                    val remaining = stripCommittedPrefix(lastInterimSnapshot)
+                    // Prefer an interim snapshot from this message. If it has no interim payload, only reuse
+                    // the previous snapshot when it demonstrably contains the newly confirmed prefix; otherwise
+                    // it is stale and would resurrect already-finalized text as a duplicate draft.
+                    val carrySnapshot = if (interim.isNotEmpty()) interim else {
+                        lastInterimSnapshot.takeIf {
+                            normalize(it).startsWith(normalize(finalCommittedPrefix))
+                        }.orEmpty()
+                    }
+                    val remaining = stripCommittedPrefix(carrySnapshot)
                     if (remaining.isNotEmpty()) listener.onInterim(remaining)
                     deliveredFinal = true
                 }
