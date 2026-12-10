@@ -49,7 +49,7 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
     }
     private val stats = TextView(ctx)
     /** resize marks, one per corner: top-left, top-right, bottom-right, bottom-left */
-    private val resizeHandle = android.widget.ImageView(ctx)
+    private val corners = List(4) { android.widget.ImageView(ctx) }
     private val unlockBtn = ImageButton(ctx)
     private val toolbar = LinearLayout(ctx)
     private val bg = GradientDrawable().apply { cornerRadius = dp(12f) }
@@ -241,17 +241,17 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         card.background = bg
         card.addView(column, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
 
-        // One resize handle at the bottom-right corner; the opposite edges stay fixed while dragging.
-        resizeHandle.apply {
-            visibility = GONE
-            setImageResource(R.drawable.ic_chevron_right)
-            rotation = 45f
-            alpha = 0.65f
-            contentDescription = "拖动右下角调整字幕框大小"
+        // resize marks: a faint "›" in each corner, pointing out of the card, in the caption colour. Only drawn;
+        // the card's touch listener finds the corner (see installGestures).
+        val markRot = floatArrayOf(225f, 315f, 45f, 135f)
+        val markGrav = intArrayOf(Gravity.TOP or Gravity.START, Gravity.TOP or Gravity.END, Gravity.BOTTOM or Gravity.END, Gravity.BOTTOM or Gravity.START)
+        corners.forEachIndexed { k, c ->
+            c.visibility = GONE
+            c.setImageResource(R.drawable.ic_chevron_right); c.rotation = markRot[k]; c.alpha = 0.5f
+            card.addView(c, FrameLayout.LayoutParams(dp(14f).toInt(), dp(14f).toInt(), markGrav[k]).apply {
+                val m = dp(3f).toInt(); setMargins(m, m, m, m)
+            })
         }
-        card.addView(resizeHandle, FrameLayout.LayoutParams(dp(18f).toInt(), dp(18f).toInt(), Gravity.BOTTOM or Gravity.END).apply {
-            val m = dp(3f).toInt(); setMargins(m, m, m, m)
-        })
         // locked: a tap shows this in the bottom-right corner for a few seconds; tapping it unlocks
         unlockBtn.apply {
             setImageResource(R.drawable.ic_lock_open); contentDescription = "解锁位置和大小"
@@ -285,7 +285,7 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         else text.setShadowLayer(0f, 0f, 0f, 0)
         // magpie's hairline edge on a dark card, so it stands off a dark video; none once the card is nearly clear
         bg.setStroke(dp(0.5f).toInt().coerceAtLeast(1), if (colors.shadow && alpha >= 0.2f) 0x1AFFFFFF else 0)
-        resizeHandle.setColorFilter(colors.zh)
+        corners.forEach { it.setColorFilter(colors.zh) }
     }
 
     /** Text / background colours of the captions; the background keeps the user's opacity. */
@@ -485,7 +485,7 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
     /** the resize marks go with the toolbar: shown (and draggable) only while it is open and the card is unlocked */
     private fun showCorners() {
         val on = interactive && !locked && toolbar.visibility == VISIBLE
-        resizeHandle.visibility = if (on) VISIBLE else GONE
+        corners.forEach { it.visibility = if (on) VISIBLE else GONE }
     }
 
     private val hideRunnable = Runnable { hideToolbar() }
@@ -525,14 +525,16 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         val slop = dp(8f)
         val grab = dp(28f)
         var downX = 0f; var downY = 0f; var lastX = 0f; var lastY = 0f; var moved = false
-        // Resize starts only from the visible bottom-right handle while the toolbar is open.
-        var resizing = false
+        // the corner under the finger at ACTION_DOWN (-1: none); only while the toolbar (and so the marks) is shown.
+        // One listener on the card picks it, so the four grab areas never overlap: each gets at most half the card.
+        var corner = -1
         card.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY; lastX = downX; lastY = downY; moved = false
                     val gx = minOf(grab, card.width / 2f); val gy = minOf(grab, card.height / 2f)
-                    resizing = !locked && toolbar.visibility == VISIBLE && e.x > card.width - gx && e.y > card.height - gy
+                    val l = e.x < gx; val r = e.x > card.width - gx; val t = e.y < gy; val b = e.y > card.height - gy
+                    corner = if (locked || toolbar.visibility != VISIBLE) -1 else when { t && l -> 0; t && r -> 1; b && r -> 2; b && l -> 3; else -> -1 }
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!moved && (abs(e.rawX - downX) > slop || abs(e.rawY - downY) > slop)) moved = true
@@ -540,7 +542,7 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
                         // whole pixels only: keep the fraction for the next move, or slow drags would not move at all
                         val dx = (e.rawX - lastX).toInt(); val dy = (e.rawY - lastY).toInt()
                         if (dx != 0 || dy != 0) {
-                            if (resizing) onResize(dx, dy, false, false) else onMove(dx, dy)
+                            if (corner >= 0) onResize(dx, dy, corner == 0 || corner == 3, corner <= 1) else onMove(dx, dy)
                             lastX += dx; lastY += dy
                         }
                     }
