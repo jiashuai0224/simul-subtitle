@@ -296,6 +296,23 @@ class CaptionSessionTest {
     }
 
     @Test
+    fun manualStopFlushesTheActiveLocalUtteranceBeforeDraining() {
+        val audio = FakeAudio(1.5f, null, endsByItself = false).apply {
+            gateAt = ((0.5f + 1.5f) * 16_000).toInt()
+        }
+        val host = FakeHost(audio)
+        val session = CaptionSession(host)
+        host.post { session.start() }
+        assertTrue("local ASR did not see the active utterance", host.inAsr.await(10, TimeUnit.SECONDS))
+        host.post { session.stop() }
+        // Release the fake source's gated read; the session sees stop and flushes without needing a silence tail.
+        audio.more.countDown()
+        assertTrue(host.released.await(10, TimeUnit.SECONDS))
+        host.settle()
+        assertTrue(host.lines.toString(), host.lines.any { it.isFinal && it.ja == "テスト" && it.zh == "译文" })
+    }
+
+    @Test
     fun stoppingEndsTheCaptureAndReleasesEverythingWithoutKeepingTheWindow() {
         val host = FakeHost(FakeAudio(1.5f, null, endsByItself = false))
         val s = CaptionSession(host)
