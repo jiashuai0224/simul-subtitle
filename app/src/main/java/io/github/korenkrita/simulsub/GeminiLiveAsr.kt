@@ -215,7 +215,9 @@ class GeminiLiveAsr(
                     }
                 }
                 if (flushFailed) {
-                    listener.onError("Gemini 缓存音频发送失败，正在重连")
+                    // Keep this on the transient reconnect path; a temporary flush failure
+                    // must not switch the whole session to local ASR and discard the queue.
+                    listener.onStatus("Gemini 缓存音频发送失败，正在保留缓存并重连…")
                     reconnect("buffer flush failed")
                     return
                 }
