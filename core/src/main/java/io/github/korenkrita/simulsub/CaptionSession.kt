@@ -538,9 +538,9 @@ class CaptionSession(private val host: SessionHost) {
         }
         try {
             // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
-            // cuts at the default 7 s. The live log showed long waits were utterances that reached the forced cut.
+            // now cuts at 5 s rather than 7 s, reducing the worst-case wait during continuous speech.
             // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
-            val seg = Segmenter({ pl.submit(it) }, endSilenceMs = 350, draftEveryMs = 600, minDraftMs = 500,
+            val seg = Segmenter({ pl.submit(it) }, endSilenceMs = 350, draftEveryMs = 500, minDraftMs = 400,
                 minFinalMs = MIN_FINAL_MS, maxHoldSilenceMs = 1_500,
                 maxUtteranceMs = if (jevActive) JEV_MAX_UTTERANCE_MS else PLAIN_MAX_UTTERANCE_MS,
                 hintWaitMs = if (jevActive) JEV_WAIT_MS else 0, holdHint = pl::holdHint,
@@ -755,7 +755,7 @@ class CaptionSession(private val host: SessionHost) {
          *  15 min clip: final wait p50 673 -> 544 ms, Jev calls 240 -> 307 (pauses the speaker talked through). */
         private const val JEV_ASK_SILENCE_MS = 224
         private const val JEV_MAX_UTTERANCE_MS = 5_000
-        private const val PLAIN_MAX_UTTERANCE_MS = 7_000
+        private const val PLAIN_MAX_UTTERANCE_MS = 5_000
         /**
          * Jev off: an utterance with 3 s of audio ends at a 192 ms pause (see Segmenter.earlyCutAfterMs). On a 15 min
          * clip a quarter of the finals came from the 7 s forced cut, which goes back to a pause seconds after it was
