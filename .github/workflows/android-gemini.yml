@@ -8,6 +8,9 @@ on:
       - feature/google-translate-429-fallback
       - feature/live-latency-accuracy-v2
       - feature/gemini-asr-only-clean
+  pull_request:
+    branches:
+      - feature/live-latency-accuracy-v2
   workflow_dispatch:
 
 jobs:
@@ -71,14 +74,15 @@ jobs:
           fi
           BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
           "$BUILD_TOOLS/zipalign" -f -v 4 "$APK" "$RUNNER_TEMP/aligned.apk"
-          "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias simulsub \
-            --ks-pass env:SIGNING_KEYSTORE_PASSWORD --key-pass env:SIGNING_KEYSTORE_PASSWORD \
-            --out "$OUT" "$RUNNER_TEMP/aligned.apk" 2>/dev/null || {
-              # Generated-key path uses a one-time password written only to the private artifact.
-              PASS="$(sed -n 's/^Keystore password: //p' "$INFO")"
-              "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias simulsub \
-                --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "$OUT" "$RUNNER_TEMP/aligned.apk"
-            }
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ] && [ -n "$SIGNING_KEYSTORE_PASSWORD" ]; then
+            "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias simulsub \
+              --ks-pass env:SIGNING_KEYSTORE_PASSWORD --key-pass env:SIGNING_KEYSTORE_PASSWORD \
+              --out "$OUT" "$RUNNER_TEMP/aligned.apk"
+          else
+            PASS="$(sed -n 's/^Keystore password: //p' "$INFO")"
+            "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias simulsub \
+              --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "$OUT" "$RUNNER_TEMP/aligned.apk"
+          fi
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT"
           if [ -z "$SIGNING_KEYSTORE_BASE64" ]; then
             cp "$KEYSTORE" app/build/outputs/apk/release/SimulSub-ASR-release-key.jks
