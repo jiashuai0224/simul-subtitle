@@ -632,17 +632,29 @@ class CaptionSession(private val host: SessionHost) {
                         if (!localFallback.get() && part.isNotEmpty()) {
                             cloudOutputSeen.set(true)
                             synchronized(callbackLock) {
-                            if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
-                            liveRevision++
-                            // Confirmed Gemini deltas enter the normal final MT queue immediately; a long
-                            // uninterrupted speaker no longer has to wait for turnComplete to see translation.
-                            pl.submitRecognizedText(part, true, liveSegmentId, liveRevision,
-                                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveAudioEstimated)
-                            liveSegmentId = 0L
-                            liveRevision = 0
-                            liveInterim = ""
-                            liveAudioSamples = 0L
-                            liveInSpeech = false
+                                if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
+                                liveRevision++
+                                // Confirmed Gemini deltas enter the normal final MT queue immediately; a long
+                                // uninterrupted speaker no longer has to wait for turnComplete to see translation.
+                                val segment = liveSegmentId
+                                val revision = liveRevision
+                                val accepted = pl.submitRecognizedText(part, true, segment, revision,
+                                    liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveAudioEstimated)
+                                if (accepted) {
+                                    liveSegmentId = 0L
+                                    liveRevision = 0
+                                    liveInterim = ""
+                                    liveAudioSamples = 0L
+                                    liveInSpeech = false
+                                } else {
+                                    // Never erase the only copy of a confirmed transcript when overload/drain
+                                    // closes the bounded streaming-final reserve. turnComplete gets one more chance.
+                                    liveInterim = part
+                                    log?.write(mapOf("ev" to "stream_final_submit_rejected", "seg" to segment,
+                                        "rev" to revision, "chars" to part.length,
+                                        "audio_ms" to (liveAudioSamples * 1000L / 16_000L)))
+                                    setStatus("⚠ 已识别到语音，但翻译队列已满；正在保留最后一段识别文本")
+                                }
                             }
                         }
                     }
@@ -651,18 +663,29 @@ class CaptionSession(private val host: SessionHost) {
                         synchronized(callbackLock) {
                             // Some turns contain only an interim hypothesis and no inputTranscription final event.
                             val text = liveInterim.trim()
+                            var accepted = true
                             if (text.isNotEmpty()) {
                                 cloudOutputSeen.set(true)
                                 if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
                                 liveRevision++
-                                pl.submitRecognizedText(text, true, liveSegmentId, liveRevision,
+                                val segment = liveSegmentId
+                                val revision = liveRevision
+                                accepted = pl.submitRecognizedText(text, true, segment, revision,
                                     liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveAudioEstimated)
+                                if (!accepted) {
+                                    log?.write(mapOf("ev" to "stream_turn_final_submit_rejected", "seg" to segment,
+                                        "rev" to revision, "chars" to text.length,
+                                        "audio_ms" to (liveAudioSamples * 1000L / 16_000L)))
+                                    setStatus("⚠ 最后一段识别文本仍在保留；请稍后查看诊断日志")
+                                }
                             }
-                            liveSegmentId = 0L
-                            liveRevision = 0
-                            liveInterim = ""
-                            liveAudioSamples = 0L
-                            liveInSpeech = false
+                            if (accepted) {
+                                liveSegmentId = 0L
+                                liveRevision = 0
+                                liveInterim = ""
+                                liveAudioSamples = 0L
+                                liveInSpeech = false
+                            }
                         }
                     }
                     override fun onStatus(message: String) {
