@@ -33,11 +33,26 @@ interface SessionPrefs {
     fun setByokVariant(url: String, model: String, name: String?)
 }
 
+/** A continuous cloud recognizer. Audio capture and VAD remain owned by CaptionSession. */
+interface LiveAsr : AutoCloseable {
+    interface Listener {
+        fun onInterim(text: String)
+        fun onFinal(text: String)
+        fun onTurnComplete()
+        fun onStatus(message: String)
+        fun onError(message: String)
+    }
+    fun start()
+    fun sendAudio(frame: FloatArray)
+    fun finish() { close() }
+    override fun close()
+}
+
 /** The speech models a session runs on, released by its session thread when it ends. */
 interface SpeechModels {
     val asr: Asr
-    /** Silero VAD: the probability that [frame] is speech */
     fun vadProb(frame: FloatArray): Float
+    fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? = null
     fun release()
 }
 
@@ -529,18 +544,93 @@ class CaptionSession(private val host: SessionHost) {
      * failed, or no reason to show)
      */
     private fun capture(pl: Pipeline, models: SpeechModels, log: SessionLog?): String? {
-        // opened outside the lock: starting the audio may take a while, and stop must never wait for it
         if (stopping) return null
         val src = host.openAudio(log)
         synchronized(cancelLock) {
-            if (stopping) { src.close(); return null } // stop came while it opened: it found nothing to cancel
+            if (stopping) { src.close(); return null }
             audio = src
         }
+        val callbackLock = Any()
+        val localCache = ArrayDeque<AsrJob>()
+        var cachedSamples = 0L
+        val localFallback = java.util.concurrent.atomic.AtomicBoolean(true)
+        var liveSegmentId = 0L
+        var liveRevision = 0
+        var liveAudioEndAt = 0L
+        var liveAudioSamples = 0L
+        var liveEstimated = true
+        var liveForClose: LiveAsr? = null
+        fun flushLocalCache() {
+            val replay = synchronized(callbackLock) {
+                localCache.toList().also { localCache.clear(); cachedSamples = 0L }
+            }
+            replay.forEach { pl.submit(it) }
+        }
         try {
-            // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
-            // now cuts at 5 s rather than 7 s, reducing the worst-case wait during continuous speech.
-            // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
-            val seg = Segmenter({ pl.submit(it) }, endSilenceMs = 350, draftEveryMs = 500, minDraftMs = 400,
+            val liveClient = runCatching {
+                models.createLiveAsr(object : LiveAsr.Listener {
+                    override fun onInterim(text: String) {
+                        val value = text.trim()
+                        if (value.isEmpty() || localFallback.get()) return
+                        synchronized(callbackLock) {
+                            if (liveSegmentId == 0L) liveSegmentId = System.nanoTime()
+                            liveRevision++
+                            pl.submitRecognizedText(value, false, liveSegmentId, liveRevision,
+                                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
+                        }
+                    }
+                    override fun onFinal(text: String) {
+                        val value = text.trim()
+                        if (value.isEmpty() || localFallback.get()) return
+                        synchronized(callbackLock) {
+                            if (liveSegmentId == 0L) liveSegmentId = System.nanoTime()
+                            liveRevision++
+                            pl.submitRecognizedText(value, true, liveSegmentId, liveRevision,
+                                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
+                            liveSegmentId = 0L
+                            liveRevision = 0
+                            liveAudioSamples = 0L
+                        }
+                    }
+                    override fun onTurnComplete() {
+                        if (localFallback.get()) return
+                        synchronized(callbackLock) {
+                            liveSegmentId = 0L
+                            liveRevision = 0
+                            liveAudioSamples = 0L
+                        }
+                    }
+                    override fun onStatus(message: String) {
+                        if (message.contains("已就绪")) {
+                            localFallback.set(false)
+                            flushLocalCache()
+                        }
+                        setStatus(message)
+                    }
+                    override fun onError(message: String) {
+                        if (localFallback.compareAndSet(false, true)) {
+                            flushLocalCache()
+                            setStatus("⚠ 云端识别暂不可用，已切换本地识别：$message")
+                        } else setStatus("⚠ 云端识别连接失败，使用本地识别：$message")
+                    }
+                })
+            }.onFailure { host.logWarn("Live ASR init failed; using local ASR", it) }.getOrNull()
+            liveForClose = liveClient
+            if (liveClient != null) runCatching { liveClient.start() }.onFailure {
+                localFallback.set(true); runCatching { liveClient.close() }
+                host.logWarn("Live ASR start failed; using local ASR", it)
+            }
+            val seg = Segmenter({ job ->
+                if (liveClient == null || localFallback.get()) pl.submit(job)
+                else synchronized(callbackLock) {
+                    val copy = job.copy(samples = job.samples.copyOf())
+                    localCache.addLast(copy)
+                    cachedSamples += copy.samples.size
+                    while (cachedSamples > 16_000L * 18 && localCache.isNotEmpty()) {
+                        cachedSamples -= localCache.removeFirst().samples.size
+                    }
+                }
+            }, endSilenceMs = 350, draftEveryMs = 500, minDraftMs = 400,
                 minFinalMs = MIN_FINAL_MS, maxHoldSilenceMs = 1_500,
                 maxUtteranceMs = if (jevActive) JEV_MAX_UTTERANCE_MS else PLAIN_MAX_UTTERANCE_MS,
                 hintWaitMs = if (jevActive) JEV_WAIT_MS else 0, holdHint = pl::holdHint,
@@ -555,19 +645,29 @@ class CaptionSession(private val host: SessionHost) {
             var pausesSeen = 0
             while (!stopping && !overloaded && !failed) {
                 val capturedAt = src.read(frame)
-                if (capturedAt < 0) break // stopped, or the audio ended by itself
-                if (first) { first = false; setStatus("") } // audio arrives: the capture is running
-                // counted, not only read: a pause and resume between two frames (a read may wait) still ends the sentence
+                if (capturedAt < 0) break
+                if (first) { first = false; setStatus("") }
                 val n = pauses.get()
-                if (n != pausesSeen) { pausesSeen = n; seg.flush(); log?.write(mapOf("ev" to "pause")); wasPaused = true }
+                if (n != pausesSeen) {
+                    pausesSeen = n; seg.flush()
+                    if (!localFallback.get()) runCatching { liveClient?.finish() }
+                    log?.write(mapOf("ev" to "pause")); wasPaused = true
+                }
                 if (paused != wasPaused) { wasPaused = paused; log?.write(mapOf("ev" to if (wasPaused) "pause" else "resume")) }
                 if (wasPaused) continue
                 val f = frame.copyOf()
                 framesRead += f.size
-                val prob = models.vadProb(f)
                 val hal = !src.estimated
+                if (liveClient != null && !localFallback.get()) {
+                    synchronized(callbackLock) {
+                        liveAudioEndAt = capturedAt
+                        liveAudioSamples += f.size
+                        liveEstimated = !hal
+                    }
+                    runCatching { liveClient.sendAudio(f) }.onFailure { host.logWarn("Live ASR audio send failed", it) }
+                }
+                val prob = models.vadProb(f)
                 seg.accept(f, prob, capturedAt, estimated = !hal)
-                // once every ~5 s: proves audio arrives and what the VAD makes of it (silence vs. no capture)
                 var e = 0.0; for (x in f) e += x * x
                 statSq += e; statN += f.size; if (prob > statMaxP) statMaxP = prob
                 if (framesRead % (16_000 * 5) < f.size) {
@@ -578,17 +678,19 @@ class CaptionSession(private val host: SessionHost) {
                 }
             }
             if (stopping || overloaded) return null
-            // a worker failed: the audio was ended for it; its end goes to the log (the message is the worker's)
             if (failed) { src.endReason(); return null }
             seg.flush()
+            runCatching { liveClient?.finish() }
+            if (liveClient != null && localFallback.get()) flushLocalCache()
             return src.endReason()
         } finally {
+            runCatching { liveForClose?.close() }
             synchronized(cancelLock) { audio = null }
             src.close()
         }
     }
 
-    private fun onCaption(c: Caption, log: SessionLog?) {
+        private fun onCaption(c: Caption, log: SessionLog?) {
         // a failed translation is kept as shown ("[翻译失败] …"); a segment with nothing to show is not a sentence
         if (c.isFinal && c.zh.isNotEmpty()) transcript?.sentence(c.segmentId, c.ja, c.zh)
         val t = c.timing
