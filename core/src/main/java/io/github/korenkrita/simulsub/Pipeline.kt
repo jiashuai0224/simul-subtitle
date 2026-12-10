@@ -164,7 +164,8 @@ class ServiceCall(val ok: Boolean, val http: Int, val error: String?, val limit:
  *   A running draft is never pre-empted, so a slow phone still shows a draft while the speaker talks.
  * - The UI ([CaptionBoard]) only moves forward per segment and freezes a segment after its final.
  * - Overload is explicit: when un-translated finals hold more than [maxPendingAudioMs] of speech,
- *   [onOverload] fires once and new jobs are refused; nothing is dropped silently.
+ *   [onOverload] fires once, drafts are refused, and only a bounded final tail may be accepted until [drainFinals];
+ *   nothing is dropped silently.
  * - [stop] is non-blocking; call [awaitStopped] (off the main thread) before releasing [asr]/[mt].
  */
 class Pipeline(
@@ -353,7 +354,7 @@ class Pipeline(
         return synchronized(lock) { pendingFinals() + inFlightFinals }
     }
 
-    /** Called from the audio thread. Never blocks. @return false if refused (stopped or overloaded). */
+    /** Called from the audio thread. Never blocks; a small final-only reserve is allowed while overload stops capture. */
     fun submit(job: AsrJob): Boolean {
         val backlog: Int
         var replacedDrafts = 0
