@@ -147,6 +147,9 @@ class GeminiLiveAsr(
                     setupTimeout?.cancel(false)
                     setupTimeout = null
                     socket = null
+                    // This close is recoverable (the client is still running): preserve the visible
+                    // hypothesis as a final before the next socket starts a fresh transcript turn.
+                    listener.onTurnComplete()
                     synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
                     scheduleReconnect("连接关闭：$code $reason")
                 }
