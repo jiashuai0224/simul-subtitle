@@ -555,6 +555,7 @@ class CaptionSession(private val host: SessionHost) {
         var cachedSamples = 0L
         val localFallback = java.util.concurrent.atomic.AtomicBoolean(true)
         var liveSegmentId = 0L
+        var nextLiveSegmentId = 0L
         var liveRevision = 0
         var liveInterim = ""
         var liveAudioEndAt = 0L
@@ -574,7 +575,7 @@ class CaptionSession(private val host: SessionHost) {
                         val value = text.trim()
                         if (value.isEmpty() || localFallback.get()) return
                         synchronized(callbackLock) {
-                            if (liveSegmentId == 0L) liveSegmentId = System.nanoTime()
+                            if (liveSegmentId == 0L) liveSegmentId = ++nextLiveSegmentId
                             liveRevision++
                             liveInterim = value
                             pl.submitRecognizedText(value, false, liveSegmentId, liveRevision,
@@ -585,7 +586,7 @@ class CaptionSession(private val host: SessionHost) {
                         val value = text.trim()
                         if (value.isEmpty() || localFallback.get()) return
                         synchronized(callbackLock) {
-                            if (liveSegmentId == 0L) liveSegmentId = System.nanoTime()
+                            if (liveSegmentId == 0L) liveSegmentId = ++nextLiveSegmentId
                             liveRevision++
                             pl.submitRecognizedText(value, true, liveSegmentId, liveRevision,
                                 liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
@@ -601,7 +602,7 @@ class CaptionSession(private val host: SessionHost) {
                         if (localFallback.get()) return
                         synchronized(callbackLock) {
                             if (liveInterim.isNotBlank()) {
-                                if (liveSegmentId == 0L) liveSegmentId = System.nanoTime()
+                                if (liveSegmentId == 0L) liveSegmentId = ++nextLiveSegmentId
                                 liveRevision++
                                 pl.submitRecognizedText(liveInterim, true, liveSegmentId, liveRevision,
                                     liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
