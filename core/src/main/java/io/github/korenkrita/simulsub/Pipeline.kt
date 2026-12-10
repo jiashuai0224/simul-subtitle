@@ -290,6 +290,8 @@ class Pipeline(
     private val asrQueue = LinkedBlockingDeque<Queued>()
     private val mtQueue = LinkedBlockingDeque<MtJob>()
     private var pendingFinalAudioMs = 0L
+    /** Once drainFinals begins, even the small streaming-final reserve is closed. Guarded by [lock]. */
+    private var draining = false
     /** actual network MT calls currently executing across the final and draft workers */
     private val activeMtCalls = AtomicInteger(0)
     /** finals taken off a queue and not yet delivered (guarded by [lock]) */
@@ -338,6 +340,7 @@ class Pipeline(
     fun drainFinals(timeoutMs: Long): Int {
         synchronized(lock) {
             overloaded = true
+            draining = true
             asrQueue.removeIf { !it.job.isFinal }
             mtQueue.removeIf { !it.q.job.isFinal }
         }
@@ -415,7 +418,10 @@ class Pipeline(
         var replaced = 0
         var skipDraft = false
         synchronized(lock) {
-            if (!running || overloaded || failed) return false
+            val mayFlushCurrentStreamFinal = isFinal && !draining &&
+                pendingFinalAudioMs + duration <= maxPendingAudioMs + STREAM_FINAL_RESERVE_MS
+            if (!running || failed || (overloaded && !mayFlushCurrentStreamFinal)) return false
+            val wasOverloaded = overloaded
             // Match the offline path's draft growth gate: do not issue repeated cloud MT requests for
             // unchanged/near-identical rolling hypotheses. Finals are never gated.
             if (!isFinal) {
@@ -434,7 +440,7 @@ class Pipeline(
                 backlog = pendingFinals()
                 depth = mtQueue.size
                 pendingAudio = pendingFinalAudioMs
-                didOverload = overloaded
+                didOverload = overloaded && !wasOverloaded
             }
         }
         if (skipDraft) {
@@ -1031,6 +1037,8 @@ class Pipeline(
          * not wait.
          */
         const val DRAFT_MIN_NEW_CHARS = 7
+        /** Small bounded tail allowance for Gemini finals already in flight when overload stops capture. */
+        const val STREAM_FINAL_RESERVE_MS = 5_000L
         /** finished sentences given to the translator as context (the prompt's 【前文】): default, and the most offered */
         const val PREVIOUS_SENTENCES = 2
         const val MAX_PREVIOUS_SENTENCES = 5
