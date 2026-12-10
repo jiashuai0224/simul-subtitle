@@ -625,9 +625,18 @@ class CaptionSession(private val host: SessionHost) {
             val liveClient = runCatching {
                 models.createLiveAsr(object : LiveAsr.Listener {
                     override fun onInterim(text: String) {
-                        if (localFallback.get() || text.isBlank()) return
-                        cloudOutputSeen.set(true)
+                        if (localFallback.get()) return
                         synchronized(callbackLock) {
+                            if (text.isBlank()) {
+                                // An empty cloud hypothesis retracts only this segment's draft. Never retract
+                                // a final waiting for retry, and never touch committed history.
+                                if (!liveFinalRejected && liveSegmentId != 0L) {
+                                    liveInterim = ""
+                                    if (board.clearDraft(liveSegmentId)) refresh()
+                                }
+                                return@synchronized
+                            }
+                            cloudOutputSeen.set(true)
                             if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
                             if (liveFinalRejected) {
                                 // Gemini sends only the unconfirmed tail after a committed prefix. Keep it
