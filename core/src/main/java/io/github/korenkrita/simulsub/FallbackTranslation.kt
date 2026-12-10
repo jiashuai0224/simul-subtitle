@@ -219,7 +219,7 @@ class RateLimitFallbackMt(
             return if (error.contains("timeout", ignoreCase = true)) "network_timeout" else "network_error"
         }
         if (result.http == 408 || result.http == 425) return "http_${result.http}"
-        if (result.http in 500..599) return "http_5xx"
+        if (result.http?.let { it in 500..599 } == true) return "http_5xx"
         if (error.contains("SocketTimeoutException", ignoreCase = true) ||
             error.startsWith("deadline", ignoreCase = true) ||
             error.startsWith("no content", ignoreCase = true)) return "network_timeout"
