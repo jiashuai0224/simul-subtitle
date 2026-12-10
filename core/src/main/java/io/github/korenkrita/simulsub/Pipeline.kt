@@ -720,14 +720,15 @@ class Pipeline(
         while (running && !failed) {
             val result = translateAttempt(j, previous, attempt)
             if (result?.http != 429 || attempt >= MAX_FINAL_429_ATTEMPTS || !running) return result
-            val seconds = Jev.retrySeconds(result.retryAfter, System.currentTimeMillis())
+            val limited = result ?: return null
+            val seconds = Jev.retrySeconds(limited.retryAfter, System.currentTimeMillis())
             val requestedMs = seconds?.let {
                 if (it > Long.MAX_VALUE / 1000) Long.MAX_VALUE else it * 1000
             } ?: FINAL_429_FALLBACK_MS
             val delayMs = requestedMs.coerceAtMost(MAX_FINAL_429_WAIT_MS)
             log(mapOf("ev" to "mt_429_retry_scheduled", "seg" to j.q.job.segmentId,
                 "rev" to j.q.job.revision, "attempt" to attempt, "next_attempt" to attempt + 1,
-                "retry_after_present" to (result.retryAfter != null), "delay_ms" to delayMs))
+                "retry_after_present" to (limited.retryAfter != null), "delay_ms" to delayMs))
             if (delayMs > 0) Thread.sleep(delayMs)
             if (!running) return result
             attempt++
