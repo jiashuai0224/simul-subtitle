@@ -140,9 +140,9 @@ Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub A
 ### 包名与签名约束
 
 - **应用包名**：`io.github.korenkrita.simulsub`（从早期 `dev.krita.jpsub` 升级时会作为独立新应用安装）。
-- **固定签名证书**：当前 Release 构建使用原签名机器上的 `~/.android/debug.keystore`，**严禁在其他机器上临时生成新的 debug key 发布**，否则存量用户无法覆盖升级，且应用内更新的同签名校验会拒绝安装。
-  - 已发布版本（v0.3 起）的签名证书 SHA-256 指纹：
-    `d75c33a978e0d78c3392ccefc7972abfbc75856fd9843a9d5e08762e2f94fdd8`
+- **固定签名证书**：此 fork 的 GitHub Actions Release 构建使用仓库 Secret `SIMULSUB_KEYSTORE_BASE64` 中保存的固定 JKS（别名 `simulsub`），密码由 `SIMULSUB_KEYSTORE_PASSWORD` 提供。当前 Actions 签名证书 SHA-256 指纹：
+  `9c7c091ed8c10b1ac0ec843efe5ae2b5aa405a8a3ef49e7a003a22c075769969`
+- **升级兼容提醒**：上游原签名文档记录的证书指纹为 `d75c33a978e0d78c3392ccefc7972abfbc75856fd9843a9d5e08762e2f94fdd8`，与此 fork 当前 Actions 证书不同。两者签名的 APK 不能互相覆盖安装。若需从上游原版升级，必须恢复原始 `debug.keystore`；仅凭 APK 无法还原私钥。不要擅自替换或重新生成签名密钥。
 
 ### 应用内更新协议（v0.4 起）
 
