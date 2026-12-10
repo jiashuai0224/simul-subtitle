@@ -719,7 +719,7 @@ class Pipeline(
         var attempt = 1
         while (running && !failed) {
             val result = translateAttempt(j, previous, attempt)
-            if (result?.http != 429 || attempt >= MAX_FINAL_429_ATTEMPTS || !running) return result
+            if (result?.http != 429 || result.engine == GoogleTranslateMt.ENGINE || attempt >= MAX_FINAL_429_ATTEMPTS || !running) return result
             val limited = result ?: return null
             val seconds = Jev.retrySeconds(limited.retryAfter, System.currentTimeMillis())
             val requestedMs = seconds?.let {
