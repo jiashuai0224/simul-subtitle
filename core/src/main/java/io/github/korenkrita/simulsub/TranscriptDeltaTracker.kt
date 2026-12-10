@@ -35,7 +35,7 @@ class TranscriptDeltaTracker {
         // Exact cumulative snapshot: emit only the newly appended tail.
         if (currentNormalized.startsWith(previousNormalized)) {
             val offset = offsetAfterNormalizedChars(current, previousNormalized.length)
-            val delta = current.substring(offset).trim()
+            val delta = current.substring(offset).trim().trimStart { !it.isLetterOrDigit() }
             lastFinalSnapshot = current
             return delta
         }
