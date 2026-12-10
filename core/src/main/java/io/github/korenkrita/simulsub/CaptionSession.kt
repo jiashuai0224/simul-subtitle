@@ -149,6 +149,8 @@ class CaptionSession(private val host: SessionHost) {
     @Volatile private var activeSessionLog: SessionLog? = null
     @Volatile private var backlog = 0
     @Volatile private var overloaded = false
+    /** True only while the session thread is draining after capture ended; stop may cancel that drain. */
+    @Volatile private var drainActive = false
     /** a pipeline worker failed: its error stays on screen */
     @Volatile private var failed = false
     /**
@@ -493,8 +495,12 @@ class CaptionSession(private val host: SessionHost) {
                 if (!failed) {
                     // Stop/EOF/overload all close the input side first, then drain accepted finals. A manual stop
                     // gets a shorter wait; overload and capture errors get the longer recovery window.
-                    val timeout = if (stopping) STOP_DRAIN_TIMEOUT_MS else DRAIN_TIMEOUT_MS
-                    val left = pl.drainFinals(timeout)
+                    synchronized(cancelLock) { drainActive = true }
+                    val left = try {
+                        pl.drainFinals(if (stopping) STOP_DRAIN_TIMEOUT_MS else DRAIN_TIMEOUT_MS)
+                    } finally {
+                        synchronized(cancelLock) { drainActive = false }
+                    }
                     if (lost != null && !stopping && !failed) {
                         if (left == 0) setStatus("$lost。已听到的句子已处理。${host.endHint}后可以重新开始。")
                         else setStatus("$lost。还有 $left 句未翻译完成。${host.endHint}后可以重新开始。")
@@ -921,8 +927,12 @@ class CaptionSession(private val host: SessionHost) {
         activeJudge = null // stops watching its service
         // Only flags and request cancels (the session thread detaches the pipeline under the same lock before
         // freeing), and the audio's cancel, which the capture loop sees as its end.
-        // Keep the pipeline alive until the capture thread flushes its final segment and drains accepted finals.
-        synchronized(cancelLock) { probing?.cancel(); audio?.cancel() }
+        // Keep the pipeline alive until capture flushes its tail. If it is already draining, cancel that drain now.
+        synchronized(cancelLock) {
+            probing?.cancel()
+            audio?.cancel()
+            if (drainActive) pipeline?.stop()
+        }
     }
 
     /**
