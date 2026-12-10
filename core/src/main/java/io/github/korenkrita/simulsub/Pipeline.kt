@@ -1042,8 +1042,12 @@ class Pipeline(
          * not wait.
          */
         const val DRAFT_MIN_NEW_CHARS = 7
-        /** Small bounded tail allowance for Gemini finals already in flight when overload stops capture. */
-        const val FINAL_RESERVE_MS = 5_000L
+        /**
+         * Bounded tail allowance for Gemini finals already in flight when overload stops capture.
+         * The capture loop stops at the main 30 s limit; this extra 30 s absorbs callbacks already buffered by
+         * the streaming recognizer without turning the final queue into an unbounded memory sink.
+         */
+        const val FINAL_RESERVE_MS = 30_000L
         /** finished sentences given to the translator as context (the prompt's 【前文】): default, and the most offered */
         const val PREVIOUS_SENTENCES = 2
         const val MAX_PREVIOUS_SENTENCES = 5
