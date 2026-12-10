@@ -814,11 +814,19 @@ class Pipeline(
             // nothing to translate in a segment of only punctuation ("。" "…"): a translator answers it with commentary
             val translatable = hasText(j.ja)
             if (!job.isFinal && translatable) {
+                // A draft is disposable; once a final is queued or being delivered, do not start another
+                // network request that can compete with it for the same provider quota.
+                val finalBacklog = synchronized(lock) { pendingFinals() + inFlightFinals }
                 val allowed = synchronized(lock) {
-                    if (retryInProgress || retryQueue.isNotEmpty()) false
+                    if (retryInProgress || retryQueue.isNotEmpty() || finalBacklog > 0) false
                     else { draftTranslationInFlight = true; true }
                 }
-                if (!allowed) continue
+                if (!allowed) {
+                    log(mapOf("ev" to "mt_draft_deferred", "seg" to job.segmentId, "rev" to job.revision,
+                        "reason" to if (finalBacklog > 0) "final_priority" else "retry_priority",
+                        "pending_finals" to finalBacklog))
+                    continue
+                }
             }
             val activeNow = if (translatable) activeMtCalls.incrementAndGet() else activeMtCalls.get()
             if (translatable) log(mapOf("ev" to "mt_start", "seg" to job.segmentId, "rev" to job.revision,
