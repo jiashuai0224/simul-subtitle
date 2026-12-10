@@ -605,6 +605,10 @@ class CaptionSession(private val host: SessionHost) {
                                 liveRevision++
                                 pl.submitRecognizedText(liveInterim, true, liveSegmentId, liveRevision,
                                     liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
+                            } else {
+                                // A completed cloud turn with no usable text is an empty-result fallback:
+                                // replay the bounded local VAD cache through the original offline ASR queue.
+                                localCache.forEach { pl.submit(it) }
                             }
                             liveInterim = ""
                             localCache.clear()
