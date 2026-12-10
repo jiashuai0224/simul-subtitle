@@ -614,7 +614,8 @@ class CaptionSession(private val host: SessionHost) {
                 setStatus("⚠ Gemini 初始化失败，使用本地 ReazonSpeech：${it.message}")
             }.getOrNull()
             if (live != null) {
-                localFallback.set(false)
+                // Stay on the local recognizer until the server confirms setupComplete; otherwise the initial
+                // WebSocket handshake can silently discard the first words.
                 runCatching { live.start() }.onFailure {
                     fallbackLocked.set(true)
                     localFallback.set(true)

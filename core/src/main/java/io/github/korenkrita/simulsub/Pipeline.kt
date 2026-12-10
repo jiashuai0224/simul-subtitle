@@ -18,6 +18,8 @@ data class AsrJob(
     val timeEstimated: Boolean = false,
     /** a draft cut at a pause: everything the speaker said before it; the segmenter asks whether it is finished */
     val endOfSpeech: Boolean = false,
+    /** Optional duration for streaming ASR jobs, which have recognized text but no retained PCM buffer. */
+    val audioDurationMs: Long? = null,
 )
 
 data class Caption(
@@ -399,8 +401,8 @@ class Pipeline(
         val ja = text.trim()
         if (!hasText(ja)) return false
         val duration = audioMs.coerceAtLeast(1)
-        val sampleCount = (duration * sampleRate / 1000L).coerceAtLeast(1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        val job = AsrJob(segmentId, revision, isFinal, FloatArray(sampleCount), audioEndAt, timeEstimated)
+        val job = AsrJob(segmentId, revision, isFinal, FloatArray(0), audioEndAt, timeEstimated,
+            audioDurationMs = duration)
         val submitted = clock()
         val setup = setupOf(segmentId)
         var backlog = 0
@@ -986,7 +988,7 @@ class Pipeline(
         )
     }
 
-    private fun audioMs(job: AsrJob) = job.samples.size * 1000L / sampleRate
+    private fun audioMs(job: AsrJob) = job.audioDurationMs ?: (job.samples.size * 1000L / sampleRate)
 
     /**
      * A draft only updates the live line. Skip it when drafts are off, or when a final is waiting for ASR or MT:
