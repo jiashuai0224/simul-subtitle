@@ -93,6 +93,9 @@ class GeminiLiveAsr(
                         "text", "Transcribe only natural spoken words from the foreground speaker. Ignore background music, singing, lyrics, instrumental audio and sound effects. Do not invent speech. Preserve the spoken wording."
                     ))))
                     .put("inputAudioTranscription", JSONObject().put("mode", "VERBATIM"))
+                    // Match the transcription-only Live setup used by the verified TKLiveTrans reference branch.
+                    // Without an explicit TEXT response modality, some Live model configurations reject setup.
+                    .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("TEXT")))
                     .put("realtimeInputConfig", JSONObject().put("automaticActivityDetection", activity))
                 webSocket.send(JSONObject().put("setup", setup).toString())
             }
