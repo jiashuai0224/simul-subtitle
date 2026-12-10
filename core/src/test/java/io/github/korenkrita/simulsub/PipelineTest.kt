@@ -1558,6 +1558,26 @@ class PipelineTest {
     }
 
     @Test
+    fun clearingAnInterimRemovesOnlyTheMatchingDraftAndKeepsFinalHistory() {
+        val board = CaptionBoard()
+        fun caption(segment: Long, final: Boolean, text: String) = Caption(
+            segment, 1, final, "原文$text", "译文$text",
+            Timing(0, 0, 0, 0, 0, 0, 0),
+        )
+        assertTrue(board.accept(caption(10, true, "已完成")))
+        assertTrue(board.accept(caption(11, false, "临时内容")))
+        assertTrue(board.clearDraft(11))
+        assertEquals(listOf(10L), board.snapshot().map { it.segmentId })
+        assertTrue(board.snapshot().single().isFinal)
+        assertFalse("clearing a final segment must not remove history", board.clearDraft(10))
+        assertEquals(listOf(10L), board.snapshot().map { it.segmentId })
+
+        assertTrue(board.accept(caption(12, false, "新临时内容")))
+        assertFalse("an old segment cannot clear a newer draft", board.clearDraft(11))
+        assertEquals(listOf(10L, 12L), board.snapshot().map { it.segmentId })
+    }
+
+    @Test
     fun finalOnlyWithChecksDisplaysNothingUntilTheCheckedFinal() {
         // The pipeline does publish the unchecked translation as an interim; "only finished sentences" hides it by
         // showing only finals, as CaptionService.refresh() does (board.snapshot().filter { it.isFinal }).
