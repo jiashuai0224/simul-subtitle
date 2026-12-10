@@ -118,6 +118,27 @@ class PipelineTest {
     }
 
     @Test
+    fun streamingFinalReserveIsBoundedAndRejectsOnlyBeyondItsAudioBudget() {
+        val mt = GateMt()
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(1)
+        val p = Pipeline(FakeAsr(), mt, {
+            out.add(it)
+            if (it.isFinal) done.countDown()
+        }, judgeEnds = false, maxPendingAudioMs = 1_000)
+        p.start()
+        // Main backlog limit (1 s) plus the explicit 30 s streaming-final reserve is accepted.
+        assertTrue(p.submitRecognizedText("first confirmed segment", true, 1, 1, monoMs(), 31_000))
+        assertTrue("first final did not enter MT", mt.entered.await(2, TimeUnit.SECONDS))
+        // The reserve is a hard bound: do not silently grow the final queue beyond 31 s.
+        assertFalse(p.submitRecognizedText("second confirmed segment", true, 2, 1, monoMs(), 1))
+        mt.gate.countDown()
+        assertTrue("accepted final was not delivered", done.await(3, TimeUnit.SECONDS))
+        p.stop(); p.awaitStopped()
+        assertEquals(listOf(1L), out.filter { it.isFinal }.map { it.segmentId })
+    }
+
+    @Test
     fun aFinalSurfacesAnUnwrapped429ImmediatelyInsteadOfSleepingForRetryAfter() {
         val calls = AtomicInteger(0)
         val events = Collections.synchronizedList(ArrayList<Map<String, Any?>>())
