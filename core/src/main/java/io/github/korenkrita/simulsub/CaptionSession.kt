@@ -631,6 +631,7 @@ class CaptionSession(private val host: SessionHost) {
                         }
                         fallbackLocked.set(true)
                         localFallback.set(true)
+                        runCatching { liveForClose?.close() }
                         setStatus("⚠ Gemini 识别暂不可用，已切换本地 ReazonSpeech：${message}")
                     }
                 })
@@ -646,6 +647,7 @@ class CaptionSession(private val host: SessionHost) {
                 runCatching { liveClient.start() }.onFailure {
                     fallbackLocked.set(true)
                     localFallback.set(true)
+                    runCatching { liveClient.close() }
                     host.logWarn("Gemini Live ASR start failed; using local ASR", it)
                     setStatus("⚠ Gemini 连接失败，使用本地 ReazonSpeech：${it.message}")
                 }
@@ -714,6 +716,7 @@ class CaptionSession(private val host: SessionHost) {
                             runCatching { liveClient.sendAudio(geminiChunk.copyOf()) }.onFailure {
                                 fallbackLocked.set(true)
                                 localFallback.set(true)
+                                runCatching { liveClient.close() }
                                 host.logWarn("Gemini audio send failed; using local ASR", it)
                             }
                             geminiChunkUsed = 0
