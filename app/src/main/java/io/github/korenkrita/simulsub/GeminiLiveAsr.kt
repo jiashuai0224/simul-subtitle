@@ -13,6 +13,7 @@ import org.json.JSONObject
 import java.io.Closeable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -36,6 +37,7 @@ class GeminiLiveAsr(
     @Volatile private var socket: WebSocket? = null
     @Volatile private var connectedAt = 0L
     @Volatile private var reconnectPending = false
+    @Volatile private var setupTimeout: ScheduledFuture<*>? = null
     private var lastFinalSnapshot = ""
     /** Confirmed text already committed during this server turn; interim snapshots may repeat this prefix. */
     private var finalCommittedPrefix = ""
@@ -90,6 +92,16 @@ class GeminiLiveAsr(
                 if (!running.get()) { webSocket.close(1000, "stopped"); return }
                 socket = webSocket
                 connectedAt = System.currentTimeMillis()
+                setupTimeout?.cancel(false)
+                setupTimeout = scheduler.schedule({
+                    val timedOut = synchronized(this@GeminiLiveAsr) {
+                        running.get() && socket === webSocket && !ready
+                    }
+                    if (timedOut) {
+                        listener.onError("Gemini Live 初始化超时（15 秒），已切换本地识别")
+                        webSocket.close(1011, "setup timeout")
+                    }
+                }, SETUP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 val activity = JSONObject()
                     .put("disabled", false)
                     .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
@@ -115,6 +127,8 @@ class GeminiLiveAsr(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (socket === webSocket) {
                     ready = false
+                    setupTimeout?.cancel(false)
+                    setupTimeout = null
                     socket = null
                     synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
                     scheduleReconnect("连接关闭：$code $reason")
@@ -145,6 +159,8 @@ class GeminiLiveAsr(
                 return
             }
             if (root.has("setupComplete")) {
+                setupTimeout?.cancel(false)
+                setupTimeout = null
                 synchronized(audioLock) {
                     ready = true
                     while (pendingAudio.isNotEmpty()) {
@@ -254,6 +270,8 @@ class GeminiLiveAsr(
     @Synchronized private fun reconnect(reason: String) {
         if (!running.get()) return
         ready = false
+        setupTimeout?.cancel(false)
+        setupTimeout = null
         resetTranscriptState()
         synchronized(audioLock) { pendingAudio.clear() }
         val old = socket
@@ -277,6 +295,8 @@ class GeminiLiveAsr(
     override fun close() {
         if (!running.compareAndSet(true, false)) return
         ready = false
+        setupTimeout?.cancel(false)
+        setupTimeout = null
         socket?.close(1000, "client stopped")
         socket = null
         scheduler.shutdownNow()
@@ -289,7 +309,8 @@ class GeminiLiveAsr(
         const val DEFAULT_MODEL = "models/gemini-3.5-transcribe-live"
         private const val TAG = "SimulSubGeminiAsr"
         private const val MAX_SESSION_MS = 170_000L
-        private const val MAX_BUFFERED_CHUNKS = 120
+        private const val MAX_BUFFERED_CHUNKS = 180
+        private const val SETUP_TIMEOUT_MS = 15_000L
         private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
     }
 }
