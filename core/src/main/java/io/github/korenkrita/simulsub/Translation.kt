@@ -192,6 +192,8 @@ class MtResult(
     val cachedTokens: Int? = null,
     /** Retry-After response header on HTTP 429; never contains request credentials. */
     val retryAfter: String? = null,
+    /** Which translator produced this result; null for legacy callers. */
+    val engine: String? = null,
 ) {
     val text: String get() = stripThink(raw)
 
