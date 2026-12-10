@@ -37,6 +37,9 @@ class GeminiLiveAsr(
     @Volatile private var connectedAt = 0L
     @Volatile private var reconnectPending = false
     private var lastFinalSnapshot = ""
+    // Buffer a short window while the socket is connecting/reconnecting so the first words are not discarded.
+    private val audioLock = Any()
+    private val pendingAudio = java.util.ArrayDeque<ByteArray>()
 
     override fun start() {
         require(apiKey.isNotBlank()) { "请先填写 Gemini API Key" }
@@ -45,8 +48,8 @@ class GeminiLiveAsr(
 
     /** Called by the audio capture thread. Input is 16 kHz mono float PCM in [-1, 1]. */
     override fun sendAudio(frame: FloatArray) {
-        if (!running.get() || !ready || frame.isEmpty()) return
-        if (System.currentTimeMillis() - connectedAt > MAX_SESSION_MS) {
+        if (!running.get() || frame.isEmpty()) return
+        if (connectedAt > 0 && System.currentTimeMillis() - connectedAt > MAX_SESSION_MS) {
             reconnect("session refresh")
             return
         }
@@ -56,11 +59,22 @@ class GeminiLiveAsr(
             bytes[i * 2] = sample.toByte()
             bytes[i * 2 + 1] = (sample shr 8).toByte()
         }
+        val ws = socket
+        if (!ready || ws == null) {
+            synchronized(audioLock) {
+                while (pendingAudio.size >= MAX_BUFFERED_CHUNKS) pendingAudio.removeFirst()
+                pendingAudio.addLast(bytes)
+            }
+            return
+        }
+        if (!sendPcm(ws, bytes)) listener.onError("Gemini 音频发送失败")
+    }
+
+    private fun sendPcm(ws: WebSocket, bytes: ByteArray): Boolean {
         val audio = JSONObject()
             .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
             .put("mimeType", "audio/pcm;rate=16000")
-        val payload = JSONObject().put("realtimeInput", JSONObject().put("audio", audio))
-        if (socket?.send(payload.toString()) != true) listener.onError("Gemini 音频发送失败")
+        return ws.send(JSONObject().put("realtimeInput", JSONObject().put("audio", audio)).toString())
     }
 
     private fun connect() {
@@ -127,6 +141,17 @@ class GeminiLiveAsr(
             }
             if (root.has("setupComplete")) {
                 ready = true
+                val buffered = synchronized(audioLock) {
+                    ArrayList<ByteArray>(pendingAudio.size).also { out ->
+                        while (pendingAudio.isNotEmpty()) out.add(pendingAudio.removeFirst())
+                    }
+                }
+                for (chunk in buffered) {
+                    if (!sendPcm(source, chunk)) {
+                        listener.onError("Gemini 音频发送失败")
+                        break
+                    }
+                }
                 listener.onStatus("Gemini Live 语音识别已就绪")
                 return
             }
@@ -181,6 +206,7 @@ class GeminiLiveAsr(
         if (!running.get()) return
         ready = false
         lastFinalSnapshot = ""
+        synchronized(audioLock) { pendingAudio.clear() }
         val old = socket
         socket = null
         old?.close(1000, reason)
@@ -205,6 +231,7 @@ class GeminiLiveAsr(
         socket?.close(1000, "client stopped")
         socket = null
         scheduler.shutdownNow()
+        synchronized(audioLock) { pendingAudio.clear() }
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
     }
@@ -213,6 +240,7 @@ class GeminiLiveAsr(
         const val DEFAULT_MODEL = "models/gemini-3.5-transcribe-live"
         private const val TAG = "SimulSubGeminiAsr"
         private const val MAX_SESSION_MS = 170_000L
+        private const val MAX_BUFFERED_CHUNKS = 50
         private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
     }
 }

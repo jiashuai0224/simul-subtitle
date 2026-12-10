@@ -572,7 +572,7 @@ class CaptionSession(private val host: SessionHost) {
             val liveClient = runCatching {
                 models.createLiveAsr(object : LiveAsr.Listener {
                     override fun onInterim(text: String) {
-                        if (text.isBlank()) return
+                        if (localFallback.get() || text.isBlank()) return
                         synchronized(callbackLock) {
                             if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
                             liveInterim = text.trim()
@@ -582,9 +582,10 @@ class CaptionSession(private val host: SessionHost) {
                         }
                     }
                     override fun onFinal(text: String) {
-                        if (text.isNotBlank()) synchronized(callbackLock) { liveFinal.append(text.trim()) }
+                        if (!localFallback.get() && text.isNotBlank()) synchronized(callbackLock) { liveFinal.append(text.trim()) }
                     }
                     override fun onTurnComplete() {
+                        if (localFallback.get()) return
                         synchronized(callbackLock) {
                             val text = liveFinal.toString().trim().ifEmpty { liveInterim.trim() }
                             if (text.isNotEmpty()) {
@@ -616,8 +617,9 @@ class CaptionSession(private val host: SessionHost) {
             }.getOrNull()
             liveForClose = liveClient
             if (liveClient != null) {
-                // Stay on the local recognizer until the server confirms setupComplete; otherwise the initial
-                // WebSocket handshake can silently discard the first words.
+                // GeminiLiveAsr buffers up to five seconds during the initial handshake; keep local output disabled
+                // until a real connection error so the same speech is never sent through both recognizers.
+                localFallback.set(false)
                 runCatching { liveClient.start() }.onFailure {
                     fallbackLocked.set(true)
                     localFallback.set(true)
