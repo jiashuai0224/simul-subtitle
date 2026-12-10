@@ -44,6 +44,8 @@ interface LiveAsr : AutoCloseable {
     }
     fun start()
     fun sendAudio(frame: FloatArray)
+    /** Flush the visible interim hypothesis before a normal stop; fatal fallback uses [close] directly. */
+    fun finish() { close() }
     override fun close()
 }
 
@@ -552,11 +554,13 @@ class CaptionSession(private val host: SessionHost) {
             audio = src
         }
         var liveForClose: LiveAsr? = null
+        var localFallbackForClose: java.util.concurrent.atomic.AtomicBoolean? = null
         try {
             // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
             // now cuts at 5 s rather than 7 s, reducing the worst-case wait during continuous speech.
             // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
             val localFallback = java.util.concurrent.atomic.AtomicBoolean(true)
+            localFallbackForClose = localFallback
             // Once a Live connection fails, stay on local ASR for this session. This avoids late local jobs racing
             // already-confirmed Gemini captions after an automatic reconnect.
             val fallbackLocked = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -789,7 +793,10 @@ class CaptionSession(private val host: SessionHost) {
             seg.flush()
             return src.endReason()
         } finally {
-            runCatching { liveForClose?.close() }
+            runCatching {
+                val live = liveForClose
+                if (live != null && localFallbackForClose?.get() == false) live.finish() else live?.close()
+            }
             synchronized(cancelLock) { audio = null }
             src.close()
         }
