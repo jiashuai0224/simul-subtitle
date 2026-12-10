@@ -405,9 +405,15 @@ class Pipeline(
         var depth = 0
         var pendingAudio = 0L
         var didOverload = false
+        var skipDraft = false
         synchronized(lock) {
+            val previousDraft = if (isFinal) null else sentDraft[segmentId]
+            if (previousDraft != null && newChars(previousDraft, ja) < DRAFT_MIN_NEW_CHARS) {
+                skipDraft = true
+            }
             val mayFlushFinal = isFinal && pendingFinalAudioMs + duration <= maxPendingAudioMs + 5_000L
             if (!running || failed || (overloaded && !mayFlushFinal)) return false
+            if (skipDraft) return@synchronized
             val wasOverloaded = overloaded
             if (isFinal) {
                 if (segmentId > lastFinalSeg) lastFinalSeg = segmentId
@@ -420,6 +426,10 @@ class Pipeline(
             depth = mtQueue.size
             pendingAudio = pendingFinalAudioMs
             didOverload = overloaded && !wasOverloaded
+        }
+        if (skipDraft) {
+            log(mapOf("ev" to "stream_asr_draft_skipped", "seg" to segmentId, "rev" to revision, "chars" to ja.length))
+            return true
         }
         log(mapOf("ev" to "stream_asr_submit", "seg" to segmentId, "rev" to revision,
             "final" to isFinal, "audio_ms" to duration, "chars" to ja.length,
