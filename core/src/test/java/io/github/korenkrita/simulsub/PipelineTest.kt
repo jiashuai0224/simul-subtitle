@@ -281,7 +281,7 @@ class PipelineTest {
             override fun recognize(samples: FloatArray): String = when (samples.size) {
                 1 -> "今日はゲーム"
                 2 -> "今日はゲーム配信を" // +3: not worth a call
-                else -> "今日はゲーム配信を始めま" // +3 on that one, +6 on the translated one
+                else -> "今日はゲーム配信を始めましょう" // enough new characters to pass the 7-character gate
             }
         }
         val mt = FakeMt(1)
@@ -339,8 +339,8 @@ class PipelineTest {
         val asr = object : Asr {
             override fun recognize(samples: FloatArray): String = when (samples.size) {
                 1 -> "あいうえお"
-                2 -> "かきくけこ"
-                else -> "あいうえおか" // +1 on the translated draft, +6 on the queued one
+                2 -> "かきくけこさしすせ" // 8 new characters: queued for translation
+                else -> "あいうえおか" // +1 on the translated draft; the queued one must remain the reference
             }
         }
         val mt = GateMt()
@@ -355,7 +355,7 @@ class PipelineTest {
             val deadline = monoMs() + 2_000
             while (mt.order.size < 2 && monoMs() < deadline) Thread.sleep(5)
             Thread.sleep(50)
-            assertEquals(listOf("あいうえお", "かきくけこ"), mt.order.toList())
+            assertEquals(listOf("あいうえお", "かきくけこさしすせ"), mt.order.toList())
         } finally { p.stop(); p.awaitStopped() }
     }
 
