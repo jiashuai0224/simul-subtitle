@@ -1229,12 +1229,14 @@ class CaptionBoard(private var minFinals: Int = DEFAULT_SENTENCES, private var m
      */
     @Synchronized
     fun clearDraft(segmentId: Long, revision: Int): Boolean {
-        clearedDraftRevision[segmentId] = maxOf(clearedDraftRevision[segmentId] ?: Int.MIN_VALUE, revision)
+        val current = draft
+        val visibleRevision = current?.takeIf { it.segmentId == segmentId }?.revision ?: Int.MIN_VALUE
+        clearedDraftRevision[segmentId] = maxOf(
+            clearedDraftRevision[segmentId] ?: Int.MIN_VALUE, revision, visibleRevision)
         if (clearedDraftRevision.size > 64) {
             clearedDraftRevision.keys.removeIf { it < segmentId - 32 }
         }
-        val current = draft
-        if (current?.segmentId != segmentId || current.revision > revision) return false
+        if (current?.segmentId != segmentId) return false
         draft = null
         return true
     }
