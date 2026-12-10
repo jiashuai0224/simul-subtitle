@@ -37,6 +37,9 @@ class GeminiLiveAsr(
     @Volatile private var connectedAt = 0L
     @Volatile private var reconnectPending = false
     private var lastFinalSnapshot = ""
+    /** Confirmed text already committed during this server turn; interim snapshots may repeat this prefix. */
+    private var finalCommittedPrefix = ""
+    private var lastInterimSnapshot = ""
     // Buffer a short window while the socket is connecting/reconnecting so the first words are not discarded.
     private val audioLock = Any()
     private val pendingAudio = java.util.ArrayDeque<ByteArray>()
@@ -158,15 +161,30 @@ class GeminiLiveAsr(
             }
             val content = root.optJSONObject("serverContent") ?: return
             val interim = content.optJSONObject("interimInputTranscription")?.optString("text").orEmpty().trim()
-            if (interim.isNotEmpty()) listener.onInterim(interim)
+            if (interim.isNotEmpty()) lastInterimSnapshot = interim
             val final = content.optJSONObject("inputTranscription")?.optString("text").orEmpty().trim()
+            var deliveredFinal = false
             if (final.isNotEmpty()) {
                 val delta = extractNewFinal(final)
-                if (delta.isNotEmpty()) listener.onFinal(delta)
+                if (delta.isNotEmpty()) {
+                    finalCommittedPrefix = appendTranscript(finalCommittedPrefix, delta)
+                    listener.onFinal(delta)
+                    // A single server message can carry both a confirmed prefix and a newer interim tail.
+                    // Re-publish only the uncommitted tail so it starts a fresh caption segment.
+                    val remaining = stripCommittedPrefix(lastInterimSnapshot)
+                    if (remaining.isNotEmpty()) listener.onInterim(remaining)
+                    deliveredFinal = true
+                }
+            }
+            if (!deliveredFinal && interim.isNotEmpty()) {
+                val visible = stripCommittedPrefix(interim)
+                if (visible.isNotEmpty()) listener.onInterim(visible)
             }
             if (content.optBoolean("turnComplete")) {
-                lastFinalSnapshot = ""
                 listener.onTurnComplete()
+                lastFinalSnapshot = ""
+                finalCommittedPrefix = ""
+                lastInterimSnapshot = ""
                 listener.onInterim("")
             }
         } catch (t: Throwable) {
@@ -199,10 +217,38 @@ class GeminiLiveAsr(
 
     private fun normalize(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
+    private fun appendTranscript(previous: String, next: String): String {
+        if (previous.isEmpty()) return next
+        if (next.isEmpty()) return previous
+        fun latinWord(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9'
+        return previous + (if (latinWord(previous.last()) && latinWord(next.first())) " " else "") + next
+    }
+
+    /** Remove text already delivered as confirmed final from a rolling interim snapshot. */
+    private fun stripCommittedPrefix(snapshot: String): String {
+        if (finalCommittedPrefix.isEmpty() || snapshot.isEmpty()) return snapshot
+        val prefix = normalize(finalCommittedPrefix)
+        val candidate = normalize(snapshot)
+        if (prefix.isEmpty() || candidate.isEmpty()) return snapshot
+        var common = 0
+        while (common < prefix.length && common < candidate.length && prefix[common] == candidate[common]) common++
+        val required = minOf(prefix.length, maxOf(6, (prefix.length * 0.60f).toInt()))
+        if (common < required) return snapshot
+        var consumed = 0
+        var normalizedCount = 0
+        while (consumed < snapshot.length && normalizedCount < common) {
+            if (snapshot[consumed].isLetterOrDigit()) normalizedCount++
+            consumed++
+        }
+        return snapshot.substring(consumed).trim()
+    }
+
     @Synchronized private fun reconnect(reason: String) {
         if (!running.get()) return
         ready = false
         lastFinalSnapshot = ""
+        finalCommittedPrefix = ""
+        lastInterimSnapshot = ""
         synchronized(audioLock) { pendingAudio.clear() }
         val old = socket
         socket = null

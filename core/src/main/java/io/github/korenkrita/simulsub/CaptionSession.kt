@@ -566,7 +566,6 @@ class CaptionSession(private val host: SessionHost) {
             var liveSegmentId = 0L
             var liveRevision = 0
             var liveInterim = ""
-            val liveFinal = StringBuilder()
             var liveAudioEndAt = 0L
             var liveAudioSamples = 0L
             var liveAudioEstimated = true
@@ -587,17 +586,24 @@ class CaptionSession(private val host: SessionHost) {
                     override fun onFinal(text: String) {
                         val part = text.trim()
                         if (!localFallback.get() && part.isNotEmpty()) synchronized(callbackLock) {
-                            val previous = liveFinal.lastOrNull()
-                            val first = part.first()
-                            fun latinWord(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9'
-                            if (previous != null && latinWord(previous) && latinWord(first)) liveFinal.append(' ')
-                            liveFinal.append(part)
+                            if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
+                            liveRevision++
+                            // Confirmed Gemini deltas enter the normal final MT queue immediately; a long
+                            // uninterrupted speaker no longer has to wait for turnComplete to see translation.
+                            pl.submitRecognizedText(part, true, liveSegmentId, liveRevision,
+                                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveAudioEstimated)
+                            liveSegmentId = 0L
+                            liveRevision = 0
+                            liveInterim = ""
+                            liveAudioSamples = 0L
+                            liveInSpeech = false
                         }
                     }
                     override fun onTurnComplete() {
                         if (localFallback.get()) return
                         synchronized(callbackLock) {
-                            val text = liveFinal.toString().trim().ifEmpty { liveInterim.trim() }
+                            // Some turns contain only an interim hypothesis and no inputTranscription final event.
+                            val text = liveInterim.trim()
                             if (text.isNotEmpty()) {
                                 if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
                                 liveRevision++
@@ -607,7 +613,6 @@ class CaptionSession(private val host: SessionHost) {
                             liveSegmentId = 0L
                             liveRevision = 0
                             liveInterim = ""
-                            liveFinal.setLength(0)
                             liveAudioSamples = 0L
                             liveInSpeech = false
                         }
