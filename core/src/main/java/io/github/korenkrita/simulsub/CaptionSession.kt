@@ -562,6 +562,12 @@ class CaptionSession(private val host: SessionHost) {
             val fallbackLocked = java.util.concurrent.atomic.AtomicBoolean(false)
             val nextSegmentId = java.util.concurrent.atomic.AtomicLong(0)
             val localIds = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+            // Keep a short local-ASR safety buffer until Gemini is confirmed ready. If setup stalls, replay
+            // completed local segments instead of losing speech that ended during the WebSocket handshake.
+            val localCache = java.util.concurrent.ConcurrentSkipListMap<Long, AsrJob>()
+            val localCacheLock = Any()
+            val replayedLocalRevision = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+            val geminiReadyOnce = java.util.concurrent.atomic.AtomicBoolean(false)
             val callbackLock = Any()
             var liveSegmentId = 0L
             var liveRevision = 0
@@ -618,20 +624,41 @@ class CaptionSession(private val host: SessionHost) {
                         }
                     }
                     override fun onStatus(message: String) {
-                        if (message.contains("已就绪") && !fallbackLocked.get()) localFallback.set(false)
+                        if (message.contains("已就绪")) {
+                            geminiReadyOnce.set(true)
+                            if (!fallbackLocked.get()) localFallback.set(false)
+                        }
                         setStatus(message)
                     }
                     override fun onError(message: String) {
+                        var activeLocal = -1L
+                        var cloudSegment = 0L
                         synchronized(callbackLock) {
+                            activeLocal = activeLocalSegmentId
+                            cloudSegment = liveSegmentId
                             // If Gemini had only shown a rolling draft, let local ReazonSpeech finalize that same
                             // board segment instead of creating a duplicate line for the same utterance.
-                            if (liveSegmentId > 0 && activeLocalSegmentId >= 0) {
-                                localIds[activeLocalSegmentId] = liveSegmentId
-                            }
+                            if (cloudSegment > 0 && activeLocal >= 0) localIds[activeLocal] = cloudSegment
                         }
                         fallbackLocked.set(true)
                         localFallback.set(true)
+                        val replay = synchronized(localCacheLock) {
+                            val candidates = if (!geminiReadyOnce.get()) {
+                                localCache.entries.map { it.key to it.value }
+                            } else if (activeLocal >= 0) {
+                                localCache[activeLocal]?.let { listOf(activeLocal to it) }.orEmpty()
+                            } else emptyList()
+                            localCache.clear()
+                            candidates.map { (localId, job) ->
+                                val id = if (localId == activeLocal && cloudSegment > 0) cloudSegment
+                                    else localIds.computeIfAbsent(localId) { nextSegmentId.incrementAndGet() }
+                                localIds[localId] = id
+                                replayedLocalRevision[localId] = job.revision
+                                job.copy(segmentId = id) 
+                            }
+                        }
                         runCatching { liveForClose?.close() }
+                        replay.forEach { pl.submit(it) }
                         setStatus("⚠ Gemini 识别暂不可用，已切换本地 ReazonSpeech：${message}")
                     }
                 })
@@ -654,7 +681,18 @@ class CaptionSession(private val host: SessionHost) {
             }
             val seg = Segmenter({ job ->
                 val id = localIds.computeIfAbsent(job.segmentId) { nextSegmentId.incrementAndGet() }
-                if (localFallback.get()) pl.submit(job.copy(segmentId = id))
+                var submitLocal = false
+                synchronized(localCacheLock) {
+                    if (localFallback.get()) {
+                        val replayedRevision = replayedLocalRevision[job.segmentId]
+                        submitLocal = replayedRevision == null || job.revision > replayedRevision
+                        if (job.isFinal) replayedLocalRevision.remove(job.segmentId)
+                    } else {
+                        localCache[job.segmentId] = job.copy(samples = job.samples.copyOf())
+                        while (localCache.size > 8) localCache.pollFirstEntry()
+                    }
+                }
+                if (submitLocal) pl.submit(job.copy(segmentId = id))
                 if (job.isFinal) {
                     localIds.remove(job.segmentId)
                     synchronized(callbackLock) {
