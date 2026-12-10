@@ -1,181 +1,370 @@
 package io.github.korenkrita.simulsub
 
 import android.util.Base64
+import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Gemini Live transcription adapter for SimulSub's existing segment-based Asr contract.
- *
- * Each existing VAD/Segmenter job is sent as one bounded Live session. This intentionally does not
- * own audio capture, segmentation, translation, caption state, or history.
+ * Gemini Live speech-to-text transport. It owns only the cloud recognition socket:
+ * audio capture, segmentation, translation and caption history remain in SimulSub.
  */
-internal class GeminiLiveAsr(
+class GeminiLiveAsr(
     private val apiKey: String,
-    private val model: String = "models/gemini-3.5-transcribe-live",
-) : Closeable {
+    private val model: String = DEFAULT_MODEL,
+    private val listener: LiveAsr.Listener,
+) : LiveAsr {
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
+    private val scheduler = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "simulsub-gemini-reconnect") }
+    private val running = AtomicBoolean(false)
+    @Volatile private var ready = false
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var connectedAt = 0L
+    @Volatile private var reconnectPending = false
+    private var reconnectAttempts = 0
+    @Volatile private var setupTimeout: ScheduledFuture<*>? = null
+    private val finalTracker = TranscriptDeltaTracker()
+    /** Confirmed text already committed during this server turn; interim snapshots may repeat this prefix. */
+    private var finalCommittedPrefix = ""
+    private var lastInterimSnapshot = ""
+    // Buffer a short window while the socket is connecting/reconnecting so the first words are not discarded.
+    private val audioLock = Any()
+    private val pendingAudio = java.util.ArrayDeque<ByteArray>()
 
-    fun recognize(samples: FloatArray): String {
-        if (apiKey.isBlank()) error("Gemini API Key is empty")
-        if (samples.isEmpty() || samples.maxOf { kotlin.math.abs(it) } < 0.002f) return ""
-        val setup = CountDownLatch(1)
-        val complete = CountDownLatch(1)
-        val transcript = AtomicReference("")
-        val interimTranscript = AtomicReference("")
-        val failure = AtomicReference<Throwable?>(null)
-        val requestUrl = WS_ENDPOINT.toHttpUrl().newBuilder()
-            .addQueryParameter("key", apiKey.trim()).build()
-        val socket = client.newWebSocket(Request.Builder().url(requestUrl).build(), object : WebSocketListener() {
+    override fun start() {
+        require(apiKey.isNotBlank()) { "请先填写 Gemini API Key" }
+        if (running.compareAndSet(false, true)) connect()
+    }
+
+    /** Called by the audio capture thread. Input is 16 kHz mono float PCM in [-1, 1]. */
+    override fun sendAudio(frame: FloatArray) {
+        if (!running.get() || frame.isEmpty()) return
+        val bytes = ByteArray(frame.size * 2)
+        for (i in frame.indices) {
+            val sample = (frame[i].coerceIn(-1f, 1f) * 32767f).toInt()
+            bytes[i * 2] = sample.toByte()
+            bytes[i * 2 + 1] = (sample shr 8).toByte()
+        }
+
+        // Refresh before sending, but keep this frame: it belongs to the new session.
+        if (ready && connectedAt > 0 && System.currentTimeMillis() - connectedAt > MAX_SESSION_MS) {
+            reconnect("session refresh")
+        }
+
+        var failedSocket: WebSocket? = null
+        synchronized(audioLock) {
+            val ws = socket
+            if (!ready || ws == null) {
+                enqueueAudioLocked(bytes)
+                return
+            }
+            if (!sendPcm(ws, bytes)) failedSocket = ws
+        }
+        // A failed send was not accepted by OkHttp. Reconnect and queue it for the next session.
+        if (failedSocket != null) {
+            reconnect("audio send failed")
+            synchronized(audioLock) { enqueueAudioLocked(bytes) }
+            listener.onStatus("Gemini 音频发送暂时失败，正在保留音频并重连…")
+        }
+    }
+
+    /** Must be called with [audioLock] held. The queue is bounded to avoid unbounded memory use. */
+    private fun enqueueAudioLocked(bytes: ByteArray) {
+        if (pendingAudio.size >= MAX_BUFFERED_CHUNKS) {
+            pendingAudio.removeFirst()
+            Log.w(TAG, "Gemini reconnect audio buffer full; oldest audio chunk dropped")
+        }
+        pendingAudio.addLast(bytes)
+    }
+
+    private fun sendPcm(ws: WebSocket, bytes: ByteArray): Boolean {
+        val audio = JSONObject()
+            .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            .put("mimeType", "audio/pcm;rate=16000")
+        return ws.send(JSONObject().put("realtimeInput", JSONObject().put("audio", audio)).toString())
+    }
+
+    private fun connect() {
+        if (!running.get()) return
+        ready = false
+        listener.onStatus("正在连接 Gemini Live 语音识别…")
+        val request = Request.Builder().url(ENDPOINT + apiKey.trim()).build()
+        val ws = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                try {
-                    val instruction = JSONObject().put("parts", JSONArray().put(JSONObject().put(
-                        "text",
-                        "Transcribe only natural spoken words from the live host. Ignore background music, instrumental audio, sung vocals, song lyrics, jingles, sound effects, and other non-host audio. Do not invent words when no host speech is audible. Preserve the actual spoken wording."
-                    )))
-                    val config = JSONObject()
-                        .put("model", model)
-                        .put("systemInstruction", instruction)
-                        .put("inputAudioTranscription", JSONObject().put("mode", "VERBATIM"))
-                        .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("TEXT")))
-                        .put("realtimeInputConfig", JSONObject().put(
-                            "automaticActivityDetection",
-                            JSONObject()
-                                .put("disabled", false)
-                                .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                                .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                                .put("prefixPaddingMs", 40)
-                                .put("silenceDurationMs", 500)
-                        ))
-                    webSocket.send(JSONObject().put("setup", config).toString())
-                } catch (t: Throwable) {
-                    failure.set(t); setup.countDown(); complete.countDown()
-                }
+                if (!running.get()) { webSocket.close(1000, "stopped"); return }
+                socket = webSocket
+                connectedAt = System.currentTimeMillis()
+                setupTimeout?.cancel(false)
+                setupTimeout = scheduler.schedule({
+                    val timedOut = synchronized(this@GeminiLiveAsr) {
+                        running.get() && socket === webSocket && !ready
+                    }
+                    if (timedOut) {
+                        listener.onStatus("Gemini Live 初始化超时，正在自动重连…")
+                        webSocket.close(1011, "setup timeout")
+                    }
+                }, SETUP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                val activity = JSONObject()
+                    .put("disabled", false)
+                    .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                    .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                    .put("prefixPaddingMs", 40)
+                    .put("silenceDurationMs", 500)
+                val setup = JSONObject()
+                    .put("model", model)
+                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put(
+                        "text", "Transcribe only natural spoken words from the foreground speaker. Ignore background music, singing, lyrics, instrumental audio and sound effects. Do not invent speech. Preserve the spoken wording."
+                    ))))
+                    .put("inputAudioTranscription", JSONObject().put("mode", "VERBATIM"))
+                    // Match the transcription-only Live setup used by the verified TKLiveTrans reference branch.
+                    // Without an explicit TEXT response modality, some Live model configurations reject setup.
+                    .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("TEXT")))
+                    .put("realtimeInputConfig", JSONObject().put("automaticActivityDetection", activity))
+                webSocket.send(JSONObject().put("setup", setup).toString())
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                try {
-                    val root = JSONObject(text)
-                    root.optJSONObject("error")?.let {
-                        failure.compareAndSet(null, IllegalStateException(it.optString("message", "Gemini API error")))
-                        setup.countDown(); complete.countDown(); return
-                    }
-                    if (root.has("setupComplete")) {
-                        setup.countDown()
-                        return
-                    }
-                    val content = root.optJSONObject("serverContent")
-                    if (content != null) {
-                        val interim = content.optJSONObject("interimInputTranscription")
-                            ?.optString("text", "").orEmpty().trim()
-                        if (interim.isNotEmpty()) interimTranscript.set(interim)
-
-                        val finalEvent = content.optJSONObject("inputTranscription")
-                        val finalText = finalEvent?.optString("text", "").orEmpty().trim()
-                        if (finalText.isNotEmpty()) transcript.set(appendFinal(transcript.get(), finalText))
-                        if (finalEvent?.optBoolean("finished", false) == true ||
-                            content.optBoolean("turnComplete", false)) complete.countDown()
-                    }
-                    if (root.has("goAway")) {
-                        failure.compareAndSet(null, IllegalStateException("Gemini Live session ended early"))
-                        complete.countDown()
-                    }
-                } catch (t: Throwable) {
-                    failure.compareAndSet(null, t); setup.countDown(); complete.countDown()
-                }
-            }
-
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = onMessage(webSocket, bytes.utf8())
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                failure.compareAndSet(null, t)
-                setup.countDown(); complete.countDown()
-            }
+            override fun onMessage(webSocket: WebSocket, text: String) = handleMessage(webSocket, text)
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = handleMessage(webSocket, bytes.utf8())
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (complete.count > 0) failure.compareAndSet(null, IllegalStateException("Gemini socket closed: $code $reason"))
-                setup.countDown(); complete.countDown()
+                if (socket === webSocket) {
+                    ready = false
+                    setupTimeout?.cancel(false)
+                    setupTimeout = null
+                    socket = null
+                    // This close is recoverable (the client is still running): preserve the visible
+                    // hypothesis as a final before the next socket starts a fresh transcript turn.
+                    listener.onTurnComplete()
+                    synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
+                    scheduleReconnect("连接关闭：$code $reason")
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (socket === webSocket) {
+                    ready = false
+                    setupTimeout?.cancel(false)
+                    setupTimeout = null
+                    socket = null
+                    val code = response?.code
+                    if (code == null || isRetryableStatus(code)) {
+                        // A transport/server interruption is not a reason to permanently abandon cloud ASR.
+                        // Commit the visible hypothesis, retain unsent audio, and retry with backoff.
+                        listener.onTurnComplete()
+                        synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
+                        listener.onStatus("Gemini 网络暂时中断，正在自动重连…")
+                        scheduleReconnect("连接失败")
+                    } else {
+                        synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
+                        val suffix = " HTTP $code"
+                        listener.onError("Gemini 连接中断：${t.message ?: "网络错误"}$suffix")
+                    }
+                }
             }
         })
+        if (socket == null) socket = ws
+    }
 
+    @Synchronized private fun handleMessage(source: WebSocket, raw: String) {
+        if (!running.get() || socket !== source) return
         try {
-            if (!setup.await(12, TimeUnit.SECONDS)) error("Gemini ASR setup timed out")
-            failure.get()?.let { throw it }
-            val pcm = toPcm16(samples)
-            var offset = 0
-            // 100 ms of mono 16 kHz PCM16 per frame (3,200 bytes).
-            val chunkBytes = 3_200
-            while (offset < pcm.size) {
-                val length = minOf(chunkBytes, pcm.size - offset)
-                val encoded = Base64.encodeToString(pcm, offset, length, Base64.NO_WRAP)
-                val audio = JSONObject().put("data", encoded).put("mimeType", "audio/pcm;rate=16000")
-                val message = JSONObject().put("realtimeInput", JSONObject().put("audio", audio))
-                check(socket.send(message.toString())) { "Gemini rejected an audio frame" }
-                offset += length
+            val root = JSONObject(raw)
+            root.optJSONObject("error")?.let {
+                ready = false
+                val code = it.optInt("code", -1)
+                val message = it.optString("message")
+                if (isRetryableStatus(code)) {
+                    reconnect("Gemini API HTTP $code")
+                    listener.onStatus("Gemini 服务暂时不可用（$code），正在自动重连…")
+                } else {
+                    listener.onError("Gemini API 错误 $code：$message")
+                }
+                return
             }
-            check(socket.send(JSONObject().put("realtimeInput", JSONObject().put("audioStreamEnd", true)).toString())) {
-                "Gemini rejected audioStreamEnd"
+            if (root.has("setupComplete")) {
+                setupTimeout?.cancel(false)
+                setupTimeout = null
+                reconnectAttempts = 0
+                var flushFailed = false
+                synchronized(audioLock) {
+                    ready = true
+                    while (pendingAudio.isNotEmpty()) {
+                        val next = pendingAudio.peekFirst()
+                        if (!sendPcm(source, next)) {
+                            ready = false
+                            flushFailed = true
+                            break
+                        }
+                        pendingAudio.removeFirst()
+                    }
+                }
+                if (flushFailed) {
+                    // Keep this on the transient reconnect path; a temporary flush failure
+                    // must not switch the whole session to local ASR and discard the queue.
+                    listener.onStatus("Gemini 缓存音频发送失败，正在保留缓存并重连…")
+                    reconnect("buffer flush failed")
+                    return
+                }
+                listener.onStatus("Gemini Live 语音识别已就绪")
+                return
             }
-            if (!complete.await(25, TimeUnit.SECONDS)) error("Gemini ASR transcription timed out")
-            failure.get()?.let { throw it }
-            return transcript.get().ifBlank { interimTranscript.get() }.trim()
-        } finally {
-            socket.close(1000, "ASR segment complete")
+            if (root.has("goAway")) {
+                reconnect("Gemini session goAway")
+                return
+            }
+            val content = root.optJSONObject("serverContent") ?: return
+            val interim = content.optJSONObject("interimInputTranscription")?.optString("text").orEmpty().trim()
+            if (interim.isNotEmpty()) lastInterimSnapshot = interim
+            val final = content.optJSONObject("inputTranscription")?.optString("text").orEmpty().trim()
+            var deliveredFinal = false
+            if (final.isNotEmpty()) {
+                val delta = finalTracker.acceptFinal(final)
+                if (delta.isNotEmpty()) {
+                    finalCommittedPrefix = appendTranscript(finalCommittedPrefix, delta)
+                    listener.onFinal(delta)
+                    // A single server message can carry both a confirmed prefix and a newer interim tail.
+                    // Prefer an interim snapshot from this message. If it has no interim payload, only reuse
+                    // the previous snapshot when it demonstrably contains the newly confirmed prefix; otherwise
+                    // it is stale and would resurrect already-finalized text as a duplicate draft.
+                    val carrySnapshot = if (interim.isNotEmpty()) interim else {
+                        lastInterimSnapshot.takeIf {
+                            normalize(it).startsWith(normalize(finalCommittedPrefix))
+                        }.orEmpty()
+                    }
+                    val remaining = stripCommittedPrefix(carrySnapshot)
+                    if (remaining.isNotEmpty()) listener.onInterim(remaining)
+                    deliveredFinal = true
+                }
+            }
+            if (!deliveredFinal && interim.isNotEmpty()) {
+                val visible = stripCommittedPrefix(interim)
+                if (visible.isNotEmpty()) listener.onInterim(visible)
+            }
+            if (content.optBoolean("turnComplete")) {
+                listener.onTurnComplete()
+                finalTracker.reset()
+                finalCommittedPrefix = ""
+                lastInterimSnapshot = ""
+                listener.onInterim("")
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Invalid Gemini Live message", t)
         }
     }
 
-    private fun toPcm16(samples: FloatArray): ByteArray {
-        val buffer = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-        samples.forEach { sample ->
-            val scaled = (sample.coerceIn(-1f, 1f) * if (sample < 0f) 32768f else 32767f).toInt()
-            buffer.putShort(scaled.toShort())
-        }
-        return buffer.array()
+    private fun normalize(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+    private fun resetTranscriptState() {
+        finalTracker.reset()
+        finalCommittedPrefix = ""
+        lastInterimSnapshot = ""
     }
 
-    /**
-     * Final transcription events can be either a growing snapshot or successive finalized
-     * utterances. Keep only the new suffix when snapshots grow; otherwise join distinct chunks
-     * while trimming a small overlap at the boundary.
-     */
-    private fun appendFinal(previous: String, current: String): String {
-        if (previous.isBlank()) return current
-        if (current == previous || previous.startsWith(current)) return previous
-        if (current.startsWith(previous)) return current
-        val maxOverlap = minOf(previous.length, current.length, 160)
-        for (overlap in maxOverlap downTo 1) {
-            if (previous.regionMatches(previous.length - overlap, current, 0, overlap, ignoreCase = false)) {
-                return previous + current.substring(overlap)
+    private fun appendTranscript(previous: String, next: String): String {
+        if (previous.isEmpty()) return next
+        if (next.isEmpty()) return previous
+        fun latinWord(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9'
+        return previous + (if (latinWord(previous.last()) && latinWord(next.first())) " " else "") + next
+    }
+
+    /** Remove text already delivered as confirmed final from a rolling interim snapshot. */
+    private fun stripCommittedPrefix(snapshot: String): String {
+        if (finalCommittedPrefix.isEmpty() || snapshot.isEmpty()) return snapshot
+        val prefix = normalize(finalCommittedPrefix)
+        val candidate = normalize(snapshot)
+        if (prefix.isEmpty() || candidate.isEmpty()) return snapshot
+        // Strip only a fully confirmed prefix. Fuzzy overlap can erase a corrected
+        // word or hide a genuinely repeated phrase in a live hypothesis.
+        if (!candidate.startsWith(prefix)) return snapshot
+        var consumed = 0
+        var normalizedCount = 0
+        while (consumed < snapshot.length && normalizedCount < prefix.length) {
+            if (snapshot[consumed].isLetterOrDigit()) normalizedCount++
+            consumed++
+        }
+        return snapshot.substring(consumed).trim().trimStart { !it.isLetterOrDigit() }
+    }
+
+    @Synchronized private fun reconnect(reason: String) {
+        if (!running.get()) return
+        ready = false
+        setupTimeout?.cancel(false)
+        setupTimeout = null
+        // Commit the last visible hypothesis before rotating the server turn. Audio already sent
+        // cannot be replayed, but unsent chunks must survive the reconnect.
+        listener.onTurnComplete()
+        resetTranscriptState()
+        val old = socket
+        socket = null
+        old?.close(1000, reason)
+        scheduleReconnect(reason)
+    }
+
+    private fun isRetryableStatus(code: Int): Boolean =
+        code == 408 || code == 425 || code == 429 || code in 500..599
+
+    @Synchronized private fun scheduleReconnect(reason: String) {
+        if (!running.get() || reconnectPending) return
+        reconnectPending = true
+        val attempt = reconnectAttempts.coerceAtMost(5)
+        reconnectAttempts = (attempt + 1).coerceAtMost(5)
+        val delayMs = minOf(1_500L * (1L shl attempt), 30_000L)
+        Log.i(TAG, "Scheduling Gemini reconnect in ${delayMs}ms ($reason)")
+        scheduler.schedule({
+            synchronized(this) { reconnectPending = false }
+            if (running.get()) {
+                listener.onStatus("Gemini 正在重新连接…")
+                connect()
             }
-        }
-        return "$previous $current"
+        }, delayMs, TimeUnit.MILLISECONDS)
     }
 
+    @Synchronized
+    override fun finish() {
+        if (!running.get()) return
+        // Stop/overload can happen before the server sends turnComplete. Commit the last visible interim
+        // while the listener and pipeline are still active, then close the socket.
+        listener.onTurnComplete()
+        close()
+    }
+
+    @Synchronized
     override fun close() {
+        if (!running.compareAndSet(true, false)) return
+        ready = false
+        setupTimeout?.cancel(false)
+        setupTimeout = null
+        val oldSocket = socket
+        socket = null // stale close callbacks must not start a new turn or reconnect after shutdown
+        oldSocket?.close(1000, "client stopped")
+        scheduler.shutdownNow()
+        synchronized(audioLock) { pendingAudio.clear() }
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
-        client.dispatcher.executorService.shutdown()
     }
 
     companion object {
-        private const val WS_ENDPOINT =
-            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+        const val DEFAULT_MODEL = "models/gemini-3.5-transcribe-live"
+        private const val TAG = "SimulSubGeminiAsr"
+        private const val MAX_SESSION_MS = 170_000L
+        private const val MAX_BUFFERED_CHUNKS = 180
+        private const val SETUP_TIMEOUT_MS = 15_000L
+        private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
     }
 }
