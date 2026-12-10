@@ -569,6 +569,7 @@ class CaptionSession(private val host: SessionHost) {
             val liveFinal = StringBuilder()
             var liveAudioEndAt = 0L
             var liveAudioSamples = 0L
+            var liveAudioEstimated = true
             var liveInSpeech = false
             var activeLocalSegmentId = -1L
             val liveClient = runCatching {
@@ -580,7 +581,7 @@ class CaptionSession(private val host: SessionHost) {
                             liveInterim = text.trim()
                             liveRevision++
                             pl.submitRecognizedText(liveInterim, false, liveSegmentId, liveRevision,
-                                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L)
+                                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveAudioEstimated)
                         }
                     }
                     override fun onFinal(text: String) {
@@ -594,7 +595,7 @@ class CaptionSession(private val host: SessionHost) {
                                 if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
                                 liveRevision++
                                 pl.submitRecognizedText(text, true, liveSegmentId, liveRevision,
-                                    liveAudioEndAt, liveAudioSamples * 1000L / 16_000L)
+                                    liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveAudioEstimated)
                             }
                             liveSegmentId = 0L
                             liveRevision = 0
@@ -683,6 +684,7 @@ class CaptionSession(private val host: SessionHost) {
                     if (prob >= 0.5f) {
                         liveInSpeech = true
                         liveAudioEndAt = capturedAt
+                        liveAudioEstimated = !hal
                     }
                     // Count from the first VAD speech frame through the turn's trailing pause, not from
                     // session start; otherwise final backlog accounting would grow with total watch time.
