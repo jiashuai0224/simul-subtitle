@@ -566,6 +566,10 @@ class CaptionSession(private val host: SessionHost) {
             // completed local segments instead of losing speech that ended during the WebSocket handshake.
             val localCache = java.util.concurrent.ConcurrentSkipListMap<Long, AsrJob>()
             val localCacheLock = Any()
+            // Keep enough recent local audio to bridge the Gemini setup window, independent of how
+            // many short utterances the speaker produces during the handshake.
+            var localCacheSamples = 0L
+            val localCacheMaxSamples = 18L * 16_000L
             val replayedLocalRevision = java.util.concurrent.ConcurrentHashMap<Long, Int>()
             val geminiReadyOnce = java.util.concurrent.atomic.AtomicBoolean(false)
             val callbackLock = Any()
@@ -649,6 +653,7 @@ class CaptionSession(private val host: SessionHost) {
                                 localCache[activeLocal]?.let { listOf(activeLocal to it) }.orEmpty()
                             } else emptyList()
                             localCache.clear()
+                            localCacheSamples = 0L
                             candidates.map { (localId, job) ->
                                 val id = if (localId == activeLocal && cloudSegment > 0) cloudSegment
                                     else localIds.computeIfAbsent(localId) { nextSegmentId.incrementAndGet() }
@@ -688,8 +693,14 @@ class CaptionSession(private val host: SessionHost) {
                         submitLocal = replayedRevision == null || job.revision > replayedRevision
                         if (job.isFinal) replayedLocalRevision.remove(job.segmentId)
                     } else {
-                        localCache[job.segmentId] = job.copy(samples = job.samples.copyOf())
-                        while (localCache.size > 3) localCache.pollFirstEntry()
+                        val cached = job.copy(samples = job.samples.copyOf())
+                        val replaced = localCache.put(job.segmentId, cached)
+                        localCacheSamples -= replaced?.samples?.size ?: 0
+                        localCacheSamples += cached.samples.size
+                        while (localCacheSamples > localCacheMaxSamples && localCache.isNotEmpty()) {
+                            val oldest = localCache.pollFirstEntry() ?: break
+                            localCacheSamples -= oldest.value.samples.size
+                        }
                     }
                 }
                 if (submitLocal) pl.submit(job.copy(segmentId = id))
