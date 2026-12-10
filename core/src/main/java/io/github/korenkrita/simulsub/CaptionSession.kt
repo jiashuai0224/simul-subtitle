@@ -236,7 +236,7 @@ class CaptionSession(private val host: SessionHost) {
                 .onFailure { host.logWarn("transcript", it); transcriptFailed = true; refresh() }.getOrNull()
             sl?.write(mapOf("ev" to "session_start", "diagnostics_version" to 2, "app" to host.appVersion,
                 "jev_requested" to jevEnds, "jev_ends" to jevEnds, "jev_check" to jevCheck, "final_only" to prefs.finalOnly,
-                "mt_engine" to "byok",
+                "mt_engine" to "byok_with_google_translate_429_fallback",
                 "load_ms" to (t2 - t0)) + host.deviceInfo(s0.byok?.url) + s0.log())
 
             /**
@@ -349,7 +349,12 @@ class CaptionSession(private val host: SessionHost) {
                 }
                 if (wantJev && judge == null) notices += "⚠ 在线 Decisions 模型辅助已暂停：" +
                     if (s.provider == JevProvider.CUSTOM) "自定义服务的地址或模型还没填好" else "还没填 ${s.provider.label} 的 key"
-                return Built(Setup(mt, s.scene, s.source, s.target, judge, s.dedupe, s.contextN, version),
+                // Google Translate is a keyless emergency route only while the primary model is rate-limited.
+                // A successful primary probe automatically returns the session to its configured BYOK model.
+                val resilientMt = RateLimitFallbackMt(mt, GoogleTranslateMt(s.source, s.target), onEvent = { event ->
+                    sl?.write(event + mapOf("setup" to version))
+                })
+                return Built(Setup(resilientMt, s.scene, s.source, s.target, judge, s.dedupe, s.contextN, version),
                     notices.joinToString("  ·  "), used, ev)
             }
             /** Log a built setup that is now in use: its BYOK details, and [change] = also as a config_change of [s]. */
