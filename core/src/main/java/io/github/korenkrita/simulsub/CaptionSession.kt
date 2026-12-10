@@ -613,6 +613,7 @@ class CaptionSession(private val host: SessionHost) {
                 return previous + (if (latinWord(previous.last()) && latinWord(next.first())) " " else "") + next
             }
             var liveSegmentId = 0L
+            var lastLiveSegmentId = 0L
             var liveRevision = 0
             var liveInterim = ""
             // A final refused by the bounded pipeline reserve must survive later interim snapshots.
@@ -630,14 +631,21 @@ class CaptionSession(private val host: SessionHost) {
                             if (text.isBlank()) {
                                 // An empty cloud hypothesis retracts only this segment's draft. Never retract
                                 // a final waiting for retry, and never touch committed history.
-                                if (!liveFinalRejected && liveSegmentId != 0L) {
-                                    liveInterim = ""
-                                    if (board.clearDraft(liveSegmentId)) refresh()
+                                if (!liveFinalRejected) {
+                                    val segment = if (liveSegmentId != 0L) liveSegmentId else lastLiveSegmentId
+                                    if (segment != 0L) {
+                                        liveRevision++
+                                        liveInterim = ""
+                                        if (board.clearDraft(segment, liveRevision)) refresh()
+                                    }
                                 }
                                 return@synchronized
                             }
                             cloudOutputSeen.set(true)
-                            if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
+                            if (liveSegmentId == 0L) {
+                                liveSegmentId = nextSegmentId.incrementAndGet()
+                                lastLiveSegmentId = liveSegmentId
+                            }
                             if (liveFinalRejected) {
                                 // Gemini sends only the unconfirmed tail after a committed prefix. Keep it
                                 // attached to the rejected final instead of replacing that final with the tail.
@@ -656,7 +664,10 @@ class CaptionSession(private val host: SessionHost) {
                         if (!localFallback.get() && part.isNotEmpty()) {
                             cloudOutputSeen.set(true)
                             synchronized(callbackLock) {
-                                if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
+                                if (liveSegmentId == 0L) {
+                                    liveSegmentId = nextSegmentId.incrementAndGet()
+                                    lastLiveSegmentId = liveSegmentId
+                                }
                                 liveRevision++
                                 // Confirmed Gemini deltas enter the normal final MT queue immediately; a long
                                 // uninterrupted speaker no longer has to wait for turnComplete to see translation.
@@ -693,7 +704,10 @@ class CaptionSession(private val host: SessionHost) {
                             var accepted = true
                             if (text.isNotEmpty()) {
                                 cloudOutputSeen.set(true)
-                                if (liveSegmentId == 0L) liveSegmentId = nextSegmentId.incrementAndGet()
+                                if (liveSegmentId == 0L) {
+                                    liveSegmentId = nextSegmentId.incrementAndGet()
+                                    lastLiveSegmentId = liveSegmentId
+                                }
                                 liveRevision++
                                 val segment = liveSegmentId
                                 val revision = liveRevision
