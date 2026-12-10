@@ -601,7 +601,7 @@ class CaptionSession(private val host: SessionHost) {
                     }
                     if (cached.isNotEmpty()) {
                         log?.write(mapOf("ev" to "gemini_pre_ready_local_replay", "segments" to cached.size,
-                            "audio_ms" to cached.sumOf { audioMs(it) }))
+                            "audio_ms" to cached.sumOf { it.audioDurationMs ?: (it.samples.size * 1000L / 16_000L) }))
                         cached.forEach { job -> pl.submit(job.copy(segmentId = nextSegmentId.incrementAndGet())) }
                     }
                 }
