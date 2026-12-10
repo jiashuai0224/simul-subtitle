@@ -537,6 +537,24 @@ class PipelineTest {
         p.stop(); p.awaitStopped()
     }
 
+    @Test
+    fun streamingFinalsHaveABoundedReserveWhileCaptureIsStoppingForOverload() {
+        val overloads = AtomicInteger()
+        val p = Pipeline(FakeAsr(), FakeMt(10_000), {}, onOverload = { overloads.incrementAndGet() },
+            maxPendingAudioMs = 3_000)
+        p.start()
+        assertTrue(p.submitRecognizedText("第一句", true, 101, 1, monoMs(), 2_000))
+        assertTrue(p.submitRecognizedText("第二句", true, 102, 1, monoMs(), 2_000)) // crosses the 3 s limit
+        assertEquals(1, overloads.get())
+        // The Gemini callback for the already-heard tail may arrive while stopCapture is unwinding.
+        assertTrue(p.submitRecognizedText("收尾句", true, 103, 1, monoMs(), 2_000))
+        // The reserve is capped at 5 s, so a large stream of late callbacks cannot grow the queue indefinitely.
+        assertFalse(p.submitRecognizedText("超出缓存", true, 104, 1, monoMs(), 3_000))
+        assertEquals("overload callback fires once", 1, overloads.get())
+        p.drainFinals(0)
+        assertFalse("drain closes the reserve", p.submitRecognizedText("drain 后", true, 105, 1, monoMs(), 1_000))
+    }
+
     /** Workers stuck in non-interruptible "native" code: awaitStopped must wait for them, and late results are dropped. */
     @Test
     fun awaitStoppedWaitsForNativeCallsAndDropsLateResults() {
