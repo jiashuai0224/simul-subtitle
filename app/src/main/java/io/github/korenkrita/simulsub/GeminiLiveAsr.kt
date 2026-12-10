@@ -321,6 +321,10 @@ class GeminiLiveAsr(
 
     @Synchronized private fun scheduleReconnect(reason: String) {
         if (!running.get() || reconnectPending) return
+        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+            listener.onError("Gemini Live 连续连接失败，已停止云端重试")
+            return
+        }
         reconnectPending = true
         val attempt = reconnectAttempts.coerceAtMost(5)
         reconnectAttempts = (attempt + 1).coerceAtMost(5)
@@ -365,6 +369,7 @@ class GeminiLiveAsr(
         private const val MAX_SESSION_MS = 170_000L
         private const val MAX_BUFFERED_CHUNKS = 180
         private const val SETUP_TIMEOUT_MS = 15_000L
+        private const val MAX_RECONNECT_ATTEMPTS = 4
         private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
     }
 }
