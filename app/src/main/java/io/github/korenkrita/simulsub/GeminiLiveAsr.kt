@@ -335,13 +335,24 @@ class GeminiLiveAsr(
         }, delayMs, TimeUnit.MILLISECONDS)
     }
 
+    @Synchronized
+    override fun finish() {
+        if (!running.get()) return
+        // Stop/overload can happen before the server sends turnComplete. Commit the last visible interim
+        // while the listener and pipeline are still active, then close the socket.
+        listener.onTurnComplete()
+        close()
+    }
+
+    @Synchronized
     override fun close() {
         if (!running.compareAndSet(true, false)) return
         ready = false
         setupTimeout?.cancel(false)
         setupTimeout = null
-        socket?.close(1000, "client stopped")
-        socket = null
+        val oldSocket = socket
+        socket = null // stale close callbacks must not start a new turn or reconnect after shutdown
+        oldSocket?.close(1000, "client stopped")
         scheduler.shutdownNow()
         synchronized(audioLock) { pendingAudio.clear() }
         client.dispatcher.cancelAll()
