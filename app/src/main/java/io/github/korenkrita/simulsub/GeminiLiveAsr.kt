@@ -138,6 +138,8 @@ class GeminiLiveAsr(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (socket == null || socket === webSocket) {
                     ready = false
+                    setupTimeout?.cancel(false)
+                    setupTimeout = null
                     socket = null
                     synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
                     val suffix = response?.let { " HTTP ${it.code}" }.orEmpty()
