@@ -41,6 +41,50 @@ object LiveTranscriptText {
     fun shouldFlush(text: String, maxChars: Int = MAX_PENDING_CHARS): Boolean =
         isSentenceComplete(text) || normalize(text).length >= maxChars
 
+    /**
+     * Split a long confirmed transcript into readable translation units. Prefer sentence
+     * boundaries, then clause punctuation, then whitespace; never fuzzy-delete text.
+     */
+    fun splitLongFinal(text: String, maxChars: Int = MAX_PENDING_CHARS): List<String> {
+        val value = text.trim()
+        if (value.isEmpty()) return emptyList()
+        if (normalize(value).length <= maxChars) return listOf(value)
+
+        val result = ArrayList<String>()
+        var start = 0
+        val minPart = maxOf(12, maxChars / 3)
+        while (start < value.length) {
+            if (value.length - start <= maxChars) {
+                value.substring(start).trim().takeIf { it.isNotEmpty() }?.let(result::add)
+                break
+            }
+            val limit = minOf(value.length, start + maxChars)
+            var cut = lastBoundary(value, start, limit, SENTENCE_ENDINGS, start + minPart)
+            if (cut < 0) cut = lastBoundary(value, start, limit, CLAUSE_ENDINGS, start + minPart)
+            if (cut < 0) {
+                var whitespace = limit
+                while (whitespace > start && !value[whitespace - 1].isWhitespace()) whitespace--
+                cut = if (whitespace >= start + minPart) whitespace else limit
+            }
+            if (cut <= start) cut = limit
+            value.substring(start, cut).trim().takeIf { it.isNotEmpty() }?.let(result::add)
+            start = cut
+            while (start < value.length && value[start].isWhitespace()) start++
+        }
+        return result
+    }
+
+    private fun lastBoundary(text: String, start: Int, limit: Int, endings: Set<Char>, minCut: Int): Int {
+        var found = -1
+        for (i in start until limit) {
+            if (text[i] !in endings) continue
+            var cut = i + 1
+            while (cut < text.length && text[cut] in CLOSING_CHARS) cut++
+            if (cut >= minCut) found = cut
+        }
+        return found
+    }
+
     private fun normalize(text: String): String =
         text.lowercase().filter { it.isLetterOrDigit() }
 
@@ -78,6 +122,8 @@ object LiveTranscriptText {
     )
     private val SENTENCE_ENDINGS = setOf('.', '?', '!', '。', '？', '！', '…')
     private val LATIN_TRAILING_PUNCTUATION = setOf(',', ';', ':', '.', '?', '!', '…')
+    private val CLAUSE_ENDINGS = setOf(',', ';', ':', '，', '；', '：')
+    private val CLOSING_CHARS = setOf('”', '’', '"', '\'', ')', ']', '}', '」', '』')
     private const val MIN_OVERLAP_CHARS = 4
     const val MAX_PENDING_CHARS = 72
 }
