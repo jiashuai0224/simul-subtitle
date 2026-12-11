@@ -63,6 +63,18 @@ class MediaSessionControllerTest {
         controller.close()
     }
 
+    @Test fun newMediaNeverInheritsAGeminiResumptionHandle() {
+        val engines = mutableListOf<FakeEngine>()
+        val controller = MediaSessionController(LiveTranslationEngineFactory {
+            FakeEngine().also { engines += it }
+        })
+        val events = Events()
+        val configWithOldHandle = GeminiLiveConfig("test-key", resumptionHandle = "old-media-handle")
+        controller.start(MediaKey("new-room"), configWithOldHandle, events)
+        assertNull(engines.single().config?.resumptionHandle)
+        controller.close()
+    }
+
     @Test fun sameMediaIdentityDoesNotCreateAnotherSession() {
         var created = 0
         val controller = MediaSessionController(LiveTranslationEngineFactory {
