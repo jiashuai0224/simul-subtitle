@@ -33,7 +33,6 @@ class MediaSessionListenerService : NotificationListenerService() {
     }
 
     private fun publishActiveSessions() {
-        if (!Prefs(this).autoVideoCapture) return
         val manager = getSystemService(MediaSessionManager::class.java) ?: return
         val controllers = try {
             manager.getActiveSessions(ComponentName(this, MediaSessionListenerService::class.java))
