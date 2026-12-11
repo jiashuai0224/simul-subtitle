@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.korenkrita.simulsub"
         minSdk = 29 // AudioPlaybackCapture
         targetSdk = 35
-        versionCode = 32
-        versionName = "1.1.2"
+        versionCode = 33
+        versionName = "1.1.3"
         ndk { abiFilters += "arm64-v8a" }
     }
 
