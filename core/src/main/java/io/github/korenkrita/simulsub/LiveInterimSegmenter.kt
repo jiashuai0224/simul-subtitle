@@ -10,7 +10,7 @@ package io.github.korenkrita.simulsub
 class LiveInterimSegmenter(
     private val earlyCutMs: Long = 3_000L,
     private val maxCutMs: Long = 5_000L,
-    private val targetChars: Int = 30,
+    private val targetChars: Int = 25,
     private val maxChars: Int = 45,
     private val unstableTailChars: Int = 6,
 ) {
