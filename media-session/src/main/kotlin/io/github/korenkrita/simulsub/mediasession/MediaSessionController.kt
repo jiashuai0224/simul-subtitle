@@ -48,7 +48,12 @@ class MediaSessionController(
     private var minimumAudioTimestampMs = Long.MIN_VALUE
     private var latestAudioTimestampMs = 0L
 
-    fun start(\n        mediaKey: MediaKey,\n        config: GeminiLiveConfig,\n        listener: MediaSessionListener,\n        audioTimestampAtMediaSwitchMs: Long = Long.MIN_VALUE,\n    ): SessionToken {
+    fun start(
+        mediaKey: MediaKey,
+        config: GeminiLiveConfig,
+        listener: MediaSessionListener,
+        audioTimestampAtMediaSwitchMs: Long = Long.MIN_VALUE,
+    ): SessionToken {
         val previous: SessionToken?
         val token: SessionToken
         val oldEngine: LiveTranslationEngine?
@@ -69,6 +74,7 @@ class MediaSessionController(
             activeEngine = newEngine
             activeConfig = config
             activeListener = listener
+            minimumAudioTimestampMs = audioTimestampAtMediaSwitchMs
         }
         runCatching { oldEngine?.close() }
         synchronized(lock) {
@@ -214,6 +220,7 @@ class MediaSessionController(
             activeEngine = null
             activeConfig = null
             activeListener = null
+            minimumAudioTimestampMs = Long.MIN_VALUE
             pendingAudio.clear()
         }
         runCatching { oldEngine?.close() }
