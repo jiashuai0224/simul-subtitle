@@ -314,6 +314,7 @@ fun byokSystem(scene: Scene, source: Lang?, target: Target): String = buildStrin
     append("人名、地名、品牌名和作品名优先保留原名；术语表有对应项时必须采用指定译法。口语和语气词按语境自然表达，不要逐字硬译。")
     append("【前文】只用于判断指代、称呼和省略，不要翻译或复述；不能仅凭前文补造当前句没有表达的内容。【注意】是当前句的额外要求。")
     append("如果识别文本有明显残缺或歧义，不要猜造具体内容；尽可能忠实翻译能确定的部分。只输出译文，不要解释、注释或语言标签。")
+    if (source == Lang.JA && target.lang == Lang.ZH) append("日语中的假名人名、昵称、主播名、账号名或不确定的专有名词，禁止仅凭读音擅自转写成汉字或猜测中文姓名；没有术语表或明确上下文依据时保留原文写法。")
     if (source == null) append("原文只可能是日语或英语；请按当前句的文字和语法判断，不要把日语假名误当成英语，也不要把英语词句音译成日语。")
     // the shipped background names a Japanese streamer; for another spoken language the nationality goes
     scene.background?.let { append("\n\n背景：" + if (source == Lang.JA || it != Scene.VTUBER.background) it else it.replace("日本虚拟主播", "虚拟主播")) }
