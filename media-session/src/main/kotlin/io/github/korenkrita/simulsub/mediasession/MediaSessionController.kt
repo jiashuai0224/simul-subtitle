@@ -41,6 +41,7 @@ class MediaSessionController(
     private var activeToken: SessionToken? = null
     private var activeEngine: LiveTranslationEngine? = null
     private var engineReady = false
+    private var terminalFailure = false
     private var activeConfig: GeminiLiveConfig? = null
     private var activeListener: MediaSessionListener? = null
     private var reconnectFuture: ScheduledFuture<*>? = null
@@ -74,6 +75,7 @@ class MediaSessionController(
             activeToken = token
             activeEngine = newEngine
             engineReady = false
+            terminalFailure = false
             // A different media identity must never inherit the previous media's Gemini handle.
             activeConfig = config.copy(resumptionHandle = null)
             activeListener = listener
@@ -104,6 +106,7 @@ class MediaSessionController(
     }
 
     private fun sendPcmLocked(pcm: ByteArray): Boolean {
+        if (terminalFailure) return false
         val engine = activeEngine
         if (engine == null || !engineReady || reconnectFuture != null) return enqueueAudio(pcm)
         val accepted = engine.sendPcm16kMono(pcm)
@@ -155,6 +158,7 @@ class MediaSessionController(
                     else {
                         activeEngine = null
                         engineReady = false
+                        terminalFailure = true
                         runCatching { engine.close() }
                         pendingAudio.clear()
                     }
@@ -242,6 +246,7 @@ class MediaSessionController(
             oldEngine = activeEngine
             activeEngine = null
             engineReady = false
+            terminalFailure = false
             activeConfig = null
             activeListener = null
             minimumAudioTimestampMs = Long.MIN_VALUE
