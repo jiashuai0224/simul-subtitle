@@ -24,7 +24,7 @@ class LiveFinalBatcher {
     fun reset() { pending = "" }
 
     private fun drain(): String? {
-        val value = pending.trim().ifEmpty { null }
+        val value = pending.trim().takeIf { it.isNotEmpty() }
         pending = ""
         return value
     }
