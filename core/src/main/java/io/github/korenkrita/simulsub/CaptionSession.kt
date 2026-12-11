@@ -616,6 +616,7 @@ class CaptionSession(private val host: SessionHost) {
             var lastLiveSegmentId = 0L
             var liveRevision = 0
             var liveInterim = ""
+            val liveInterimSegmenter = LiveInterimSegmenter()
             // A final refused by the bounded pipeline reserve is kept separately from the rolling interim tail.
             var liveRejectedFinalText = ""
             var liveFinalRejected = false
@@ -643,59 +644,101 @@ class CaptionSession(private val host: SessionHost) {
                                 return@synchronized
                             }
                             cloudOutputSeen.set(true)
+                            val currentText = liveInterimSegmenter.stripCommitted(text.trim())
+                            if (currentText.isEmpty()) return@synchronized
                             if (liveSegmentId == 0L) {
                                 liveSegmentId = nextSegmentId.incrementAndGet()
                                 lastLiveSegmentId = liveSegmentId
                             }
                             if (liveFinalRejected) {
-                                // Gemini sends only the unconfirmed tail after a committed prefix. Keep it
-                                // separate: the next final delta may confirm that same tail and must not duplicate it.
-                                liveInterim = text.trim()
+                                // Keep the rejected committed prefix separate from the still-editable tail.
+                                liveInterim = currentText
                                 liveRevision++
                                 return@synchronized
                             }
-                            liveInterim = text.trim()
-                            liveRevision++
-                            pl.submitRecognizedText(liveInterim, false, liveSegmentId, liveRevision,
-                                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveAudioEstimated)
-                        }
-                    }
-                    override fun onFinal(text: String) {
-                        val part = text.trim()
-                        if (!localFallback.get() && part.isNotEmpty()) {
-                            cloudOutputSeen.set(true)
-                            synchronized(callbackLock) {
-                                if (liveSegmentId == 0L) {
-                                    liveSegmentId = nextSegmentId.incrementAndGet()
-                                    lastLiveSegmentId = liveSegmentId
-                                }
+
+                            val audioMs = liveAudioSamples * 1000L / 16_000L
+                            val cut = liveInterimSegmenter.offer(text.trim(), audioMs)
+                            if (cut != null && cut.text.isNotBlank()) {
                                 liveRevision++
-                                // Confirmed Gemini deltas enter the normal final MT queue immediately; a long
-                                // uninterrupted speaker no longer has to wait for turnComplete to see translation.
                                 val segment = liveSegmentId
                                 val revision = liveRevision
-                                val finalText = if (liveFinalRejected) appendLiveDelta(liveRejectedFinalText, part) else part
-                                val accepted = pl.submitRecognizedText(finalText, true, segment, revision,
-                                    liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveAudioEstimated)
+                                val accepted = pl.submitRecognizedText(cut.text, true, segment, revision,
+                                    liveAudioEndAt, audioMs, liveAudioEstimated)
+                                // Remember the cut even when the bounded pipeline refuses it: the next cumulative
+                                // Gemini hypothesis must not re-display or re-append the same prefix.
+                                liveInterimSegmenter.commit(cut.text)
+                                liveInterim = cut.remainder
+                                liveAudioSamples = 0L
                                 if (accepted) {
                                     liveSegmentId = 0L
                                     liveRevision = 0
-                                    liveInterim = ""
-                                    liveRejectedFinalText = ""
-                                    liveFinalRejected = false
-                                    liveAudioSamples = 0L
-                                    liveInSpeech = false
+                                    log?.write(mapOf("ev" to "gemini_interim_segment_committed", "seg" to segment,
+                                        "rev" to revision, "chars" to cut.text.length, "remaining_chars" to cut.remainder.length,
+                                        "audio_ms" to audioMs, "cut_reason" to if (audioMs >= 5_000L) "max_wait" else
+                                            if (audioMs >= 3_000L) "continuous_speech" else "sentence_boundary"))
+                                    if (cut.remainder.isNotEmpty()) {
+                                        liveSegmentId = nextSegmentId.incrementAndGet()
+                                        lastLiveSegmentId = liveSegmentId
+                                        liveRevision = 1
+                                        pl.submitRecognizedText(cut.remainder, false, liveSegmentId, liveRevision,
+                                            liveAudioEndAt, 0L, liveAudioEstimated)
+                                    }
                                 } else {
-                                    // Never erase the only copy of a confirmed transcript when overload/drain
-                                    // closes the bounded streaming-final reserve. turnComplete gets one more chance.
-                                    liveInterim = ""
-                                    liveRejectedFinalText = finalText
+                                    liveRejectedFinalText = appendLiveDelta(liveRejectedFinalText, cut.text)
                                     liveFinalRejected = true
-                                    log?.write(mapOf("ev" to "stream_final_submit_rejected", "seg" to segment,
-                                        "rev" to revision, "chars" to part.length,
-                                        "audio_ms" to (liveAudioSamples * 1000L / 16_000L)))
-                                    setStatus("⚠ 已识别到语音，但翻译队列已满；正在保留最后一段识别文本")
+                                    log?.write(mapOf("ev" to "gemini_interim_segment_rejected", "seg" to segment,
+                                        "rev" to revision, "chars" to cut.text.length, "audio_ms" to audioMs))
+                                    setStatus("⚠ 已识别到语音，但翻译队列已满；正在保留当前片段")
                                 }
+                                return@synchronized
+                            }
+
+                            liveInterim = currentText
+                            liveRevision++
+                            pl.submitRecognizedText(liveInterim, false, liveSegmentId, liveRevision,
+                                liveAudioEndAt, audioMs, liveAudioEstimated)
+                        }
+                    }
+                    override fun onFinal(text: String) {
+                        if (localFallback.get()) return
+                        synchronized(callbackLock) {
+                            val part = liveInterimSegmenter.stripCommitted(text.trim())
+                            if (part.isEmpty()) return@synchronized
+                            cloudOutputSeen.set(true)
+                            if (liveSegmentId == 0L) {
+                                liveSegmentId = nextSegmentId.incrementAndGet()
+                                lastLiveSegmentId = liveSegmentId
+                            }
+                            liveRevision++
+                            // Confirmed Gemini deltas enter the normal final MT queue immediately. Any prefix
+                            // already emitted from stable interim snapshots is removed before it reaches history.
+                            val segment = liveSegmentId
+                            val revision = liveRevision
+                            val wasRejected = liveFinalRejected
+                            val finalText = if (wasRejected) appendLiveDelta(liveRejectedFinalText, part) else part
+                            val audioMs = liveAudioSamples * 1000L / 16_000L
+                            val accepted = pl.submitRecognizedText(finalText, true, segment, revision,
+                                liveAudioEndAt, audioMs, liveAudioEstimated)
+                            // The server's confirmed delta is now immutable too. If an earlier cut was rejected,
+                            // its prefix is already in the tracker and only this new delta is added.
+                            liveInterimSegmenter.commit(part)
+                            if (accepted) {
+                                liveSegmentId = 0L
+                                liveRevision = 0
+                                liveInterim = ""
+                                liveRejectedFinalText = ""
+                                liveFinalRejected = false
+                                liveAudioSamples = 0L
+                                liveInSpeech = false
+                            } else {
+                                // Preserve a refused final for the turn-complete callback, as before.
+                                liveInterim = ""
+                                liveRejectedFinalText = finalText
+                                liveFinalRejected = true
+                                log?.write(mapOf("ev" to "stream_final_submit_rejected", "seg" to segment,
+                                    "rev" to revision, "chars" to part.length, "audio_ms" to audioMs))
+                                setStatus("⚠ 已识别到语音，但翻译队列已满；正在保留最后一段识别文本")
                             }
                         }
                     }
@@ -703,8 +746,8 @@ class CaptionSession(private val host: SessionHost) {
                         if (localFallback.get()) return
                         synchronized(callbackLock) {
                             // Some turns contain only an interim hypothesis and no inputTranscription final event.
-                            val text = if (liveFinalRejected) appendLiveDelta(liveRejectedFinalText, liveInterim.trim())
-                                else liveInterim.trim()
+                            val tail = liveInterimSegmenter.stripCommitted(liveInterim.trim())
+                            val text = if (liveFinalRejected) appendLiveDelta(liveRejectedFinalText, tail) else tail
                             var accepted = true
                             if (text.isNotEmpty()) {
                                 cloudOutputSeen.set(true)
@@ -735,6 +778,7 @@ class CaptionSession(private val host: SessionHost) {
                                 liveFinalRejected = false
                                 liveAudioSamples = 0L
                                 liveInSpeech = false
+                                liveInterimSegmenter.reset()
                             }
                         }
                     }
