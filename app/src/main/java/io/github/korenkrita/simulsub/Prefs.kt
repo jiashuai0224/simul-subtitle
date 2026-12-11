@@ -34,6 +34,11 @@ class Prefs(ctx: Context) : SessionPrefs {
         get() = sp.getString("geminiAsrModel", GeminiLiveAsr.DEFAULT_MODEL) ?: GeminiLiveAsr.DEFAULT_MODEL
         set(value) = sp.edit().putString("geminiAsrModel", value.trim().ifEmpty { GeminiLiveAsr.DEFAULT_MODEL }).apply()
 
+    /** Automatically follow eligible Android media sessions while caption capture is running. */
+    var autoVideoCapture: Boolean
+        get() = sp.getBoolean("autoVideoCapture", false)
+        set(v) = sp.edit().putBoolean("autoVideoCapture", v).apply()
+
     /** Home screen theme: "system", "light" or "dark" */
     var theme: String
         get() = sp.getString("theme", "system")!!
