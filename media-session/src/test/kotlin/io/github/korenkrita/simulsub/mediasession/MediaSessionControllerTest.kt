@@ -13,11 +13,13 @@ import org.junit.Test
 class MediaSessionControllerTest {
     private class FakeEngine : LiveTranslationEngine {
         var token: SessionToken? = null
+        var config: GeminiLiveConfig? = null
         var listener: GeminiLiveListener? = null
         var closed = false
         val sent = mutableListOf<ByteArray>()
         override fun connect(token: SessionToken, config: GeminiLiveConfig, listener: GeminiLiveListener) {
             this.token = token
+            this.config = config
             this.listener = listener
         }
         override fun sendPcm16kMono(pcm: ByteArray): Boolean { if (closed || pcm.isEmpty()) return false; sent += pcm.copyOf(); return true }
@@ -109,6 +111,23 @@ class MediaSessionControllerTest {
         assertEquals(token, engines.last().token)
         assertEquals(token, controller.activeSession())
         assertEquals(1, engines.last().sent.size)
+        controller.close()
+    }
+
+    @Test fun reconnectReusesTheLatestGeminiSessionHandle() {
+        val engines = mutableListOf<FakeEngine>()
+        val controller = MediaSessionController(LiveTranslationEngineFactory {
+            FakeEngine().also { engines += it }
+        })
+        val events = Events()
+        val token = controller.start(MediaKey("live-room"), GeminiLiveConfig("test-key"), events)
+        engines.single().emit(GeminiLiveEvent.ResumptionHandle("resume-token-1", token))
+        engines.single().emit(GeminiLiveEvent.Failed("WEBSOCKET", "network lost", token))
+        Thread.sleep(800)
+
+        assertEquals(2, engines.size)
+        assertEquals("resume-token-1", engines.last().config?.resumptionHandle)
+        assertEquals(token, controller.activeSession())
         controller.close()
     }
 
