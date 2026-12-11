@@ -40,6 +40,7 @@ class MediaSessionController(
     private var epoch = 0L
     private var activeToken: SessionToken? = null
     private var activeEngine: LiveTranslationEngine? = null
+    private var engineReady = false
     private var activeConfig: GeminiLiveConfig? = null
     private var activeListener: MediaSessionListener? = null
     private var reconnectFuture: ScheduledFuture<*>? = null
@@ -72,6 +73,7 @@ class MediaSessionController(
             newEngine = engineFactory.create()
             activeToken = token
             activeEngine = newEngine
+            engineReady = false
             // A different media identity must never inherit the previous media's Gemini handle.
             activeConfig = config.copy(resumptionHandle = null)
             activeListener = listener
@@ -103,7 +105,7 @@ class MediaSessionController(
 
     private fun sendPcmLocked(pcm: ByteArray): Boolean {
         val engine = activeEngine
-        if (engine == null || reconnectFuture != null) return enqueueAudio(pcm)
+        if (engine == null || !engineReady || reconnectFuture != null) return enqueueAudio(pcm)
         val accepted = engine.sendPcm16kMono(pcm)
         return if (!accepted && reconnectFuture != null) enqueueAudio(pcm) else accepted
     }
@@ -117,6 +119,7 @@ class MediaSessionController(
         listener: MediaSessionListener,
     ) {
         try {
+            engineReady = false
             // Keep controller-owned audio buffered until Ready. Sending during CONNECTING
             // would transfer ownership to the engine's volatile queue; a failed handshake
             // would then discard those frames before the next reconnect can replay them.
@@ -142,6 +145,7 @@ class MediaSessionController(
             safeNotify(listener, event)
             when (event) {
                 is GeminiLiveEvent.Ready -> {
+                    engineReady = true
                     reconnectAttempts = 0
                     drainPendingAudioLocked(engine)
                 }
@@ -150,6 +154,7 @@ class MediaSessionController(
                     if (isRetryableClose(event)) scheduleReconnectLocked(engine, token)
                     else {
                         activeEngine = null
+                        engineReady = false
                         runCatching { engine.close() }
                         pendingAudio.clear()
                     }
@@ -185,6 +190,7 @@ class MediaSessionController(
     private fun scheduleReconnectLocked(engine: LiveTranslationEngine, token: SessionToken) {
         if (activeToken != token || activeEngine !== engine || reconnectFuture != null) return
         activeEngine = null
+        engineReady = false
         runCatching { engine.close() }
         val delay = (500L shl reconnectAttempts.coerceAtMost(4)).coerceAtMost(8_000L)
         reconnectAttempts += 1
@@ -234,6 +240,7 @@ class MediaSessionController(
             reconnectAttempts = 0
             oldEngine = activeEngine
             activeEngine = null
+            engineReady = false
             activeConfig = null
             activeListener = null
             minimumAudioTimestampMs = Long.MIN_VALUE
