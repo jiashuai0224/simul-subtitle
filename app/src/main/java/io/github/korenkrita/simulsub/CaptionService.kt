@@ -627,11 +627,25 @@ class CaptionService : Service(), SessionHost {
 
     private fun startCaptionSession() {
         if (projection == null || !roomActive || session != null) return
-        CaptionSession(this).also {
-            session = it
-            activeSessions += it
-            it.start()
+        lateinit var created: CaptionSession
+        // A stopped session can still have already-posted UI callbacks. Gate every terminal/render callback
+        // by instance identity so an old video's late result can never overwrite the new video's overlay.
+        val guardedHost = object : SessionHost by this@CaptionService {
+            override fun show(lines: List<CaptionLine>, diag: String?, mtLight: ServiceStatus.Light,
+                              jevLight: ServiceStatus.Light, mtReason: String?, jevReason: String?) {
+                if (session === created) this@CaptionService.show(lines, diag, mtLight, jevLight, mtReason, jevReason)
+            }
+            override fun ended() {
+                if (session === created) this@CaptionService.ended()
+            }
+            override fun finished() {
+                if (session === created) this@CaptionService.finished()
+            }
         }
+        created = CaptionSession(guardedHost)
+        session = created
+        activeSessions += created
+        created.start()
     }
 
     /**
