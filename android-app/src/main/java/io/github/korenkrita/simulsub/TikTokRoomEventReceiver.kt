@@ -42,14 +42,17 @@ class TikTokRoomEventReceiver : BroadcastReceiver() {
         if (!SubtitleForegroundService.running) return
         val service = Intent(context, SubtitleForegroundService::class.java)
             .setAction(SubtitleForegroundService.ACTION_HOOK_MEDIA_CHANGED)
-            .putExtra(HookMediaEventReceiver.EXTRA_PACKAGE_NAME, TIKTOK_PACKAGE)
-            .putExtra(HookMediaEventReceiver.EXTRA_ROOM_ID, roomId)
-            .putExtra(HookMediaEventReceiver.EXTRA_ACTIVE, active)
+            .putExtra(EXTRA_PACKAGE_NAME, TIKTOK_PACKAGE)
+            .putExtra(EXTRA_ROOM_ID, roomId)
+            .putExtra(EXTRA_ACTIVE, active)
         runCatching { context.startService(service) }
     }
 
     companion object {
         private const val ACTION = "io.github.korenkrita.simulsub.action.TIKTOK_ROOM_EVENT"
+        const val EXTRA_PACKAGE_NAME = "hook_package_name"
+        const val EXTRA_ROOM_ID = "hook_room_id"
+        const val EXTRA_ACTIVE = "hook_media_active"
         private const val TIKTOK_PACKAGE = "com.zhiliaoapp.musically"
         private const val PREF_HOOK_ACTIVE = "hookLiveActive"
         private const val PREF_HOOK_ROOM_ID = "hookRoomId"
