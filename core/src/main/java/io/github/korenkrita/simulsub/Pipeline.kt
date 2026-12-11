@@ -768,12 +768,19 @@ class Pipeline(
     }
 
     /**
-     * A final is attempted once. The session wraps BYOK in [RateLimitFallbackMt], which switches to the
-     * keyless backup immediately on a primary 429. Sleeping here would hold the only final worker for Retry-After
-     * (often 60 seconds), delaying every later caption; if an unwrapped 429 reaches here, surface it immediately.
+     * Finals are never slept on for Retry-After: the session wrapper switches to its keyless backup on a primary
+     * 429. A single short retry is reserved for transient server errors (408/5xx), which the 08:56 live log showed
+     * can also come from the backup translator; drafts are disposable and are never replayed.
      */
     private fun translateFinalWith429Retry(j: MtJob, previous: List<String>): MtResult? {
-        val result = translateAttempt(j, previous, 1)
+        var result = translateAttempt(j, previous, 1)
+        val status = result?.http
+        if (status != null && status in TRANSIENT_RETRY_HTTP && running) {
+            log(mapOf("ev" to "mt_transient_retry", "seg" to j.q.job.segmentId,
+                "rev" to j.q.job.revision, "http" to status, "delay_ms" to TRANSIENT_RETRY_DELAY_MS))
+            Thread.sleep(TRANSIENT_RETRY_DELAY_MS)
+            if (running) result = translateAttempt(j, previous, 2)
+        }
         if (result?.http == 429 && result.engine != GoogleTranslateMt.ENGINE) {
             log(mapOf("ev" to "mt_429_nonblocking", "seg" to j.q.job.segmentId,
                 "rev" to j.q.job.revision, "fallback_wrapped" to false))
@@ -1020,6 +1027,9 @@ class Pipeline(
          * not wait.
          */
         const val DRAFT_MIN_NEW_CHARS = 7
+        /** One bounded retry for transient final-translation server errors; never retry 429 here. */
+        private val TRANSIENT_RETRY_HTTP = setOf(408, 500, 502, 503, 504)
+        private const val TRANSIENT_RETRY_DELAY_MS = 200L
         /** finished sentences given to the translator as context (the prompt's 【前文】): default, and the most offered */
         const val PREVIOUS_SENTENCES = 2
         const val MAX_PREVIOUS_SENTENCES = 5
