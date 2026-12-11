@@ -114,6 +114,10 @@ class CaptionSessionTest {
             finished.countDown()
             close()
         }
+        fun emitTranslated(original: String, translated: String, isFinal: Boolean) {
+            listener.onTranslated(original, translated, isFinal)
+        }
+        fun resetStream() { listener.onStreamReset() }
         override fun close() { closed = true }
     }
 
@@ -200,6 +204,33 @@ class CaptionSessionTest {
         override fun finished() = finished.countDown()
         /** waits for what was posted to the UI thread so far */
         fun settle() { ui.submit {}.get(5, TimeUnit.SECONDS) }
+    }
+
+    @Test
+    fun reconnectResetRemovesOnlyTheUnfinishedLiveTranslationDraft() {
+        val live = FakeLiveAsr()
+        val audio = FakeAudio(1.5f, null, endsByItself = false)
+        val host = FakeHost(audio, liveAsr = live)
+        val session = CaptionSession(host)
+        host.post { session.start() }
+        assertTrue(live.audioSent.await(20, TimeUnit.SECONDS))
+
+        live.emitTranslated("已完成的原文。", "已经完成的译文。", true)
+        live.emitTranslated("尚未完成的原文", "尚未完成的译文", false)
+        host.settle()
+        assertEquals(2, host.lines.size)
+        assertTrue(host.lines[0].isFinal)
+        assertFalse(host.lines[1].isFinal)
+
+        live.resetStream()
+        host.settle()
+        assertEquals(1, host.lines.size)
+        assertEquals("已经完成的译文。", host.lines.single().zh)
+        assertTrue(host.lines.single().isFinal)
+
+        audio.cancel()
+        assertTrue(host.released.await(10, TimeUnit.SECONDS))
+        host.settle()
     }
 
     @Test
