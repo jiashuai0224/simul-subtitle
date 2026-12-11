@@ -1,0 +1,227 @@
+package io.github.korenkrita.simulsub
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import io.github.korenkrita.simulsub.audiocapture.PlaybackAudioCapture
+import io.github.korenkrita.simulsub.audiocapture.PlaybackTranslationBridge
+import io.github.korenkrita.simulsub.coordinator.GeminiTranscriptPairer
+import io.github.korenkrita.simulsub.coordinator.SubtitleCoordinator
+import io.github.korenkrita.simulsub.domain.CoordinatorEffect
+import io.github.korenkrita.simulsub.domain.MediaKey
+import io.github.korenkrita.simulsub.domain.SessionToken
+import io.github.korenkrita.simulsub.engine.gemini.Gemini4LiveTranslationEngine
+import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveConfig
+import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveEvent
+import io.github.korenkrita.simulsub.mediasession.LiveTranslationEngineFactory
+import io.github.korenkrita.simulsub.mediasession.MediaSessionListener
+import io.github.korenkrita.simulsub.storage.SqliteSubtitleRepository
+
+class SubtitleForegroundService : Service() {
+    private var projection: MediaProjection? = null
+    private var bridge: PlaybackTranslationBridge? = null
+    private var pairer: GeminiTranscriptPairer? = null
+    private var monitor: MediaSessionIdentityMonitor? = null
+    private var overlay: SubtitleOverlayController? = null
+    private var listener: MediaSessionListener? = null
+    private var apiKey: String? = null
+    private val repository by lazy { SqliteSubtitleRepository(this) }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mediaPrefs by lazy { getSharedPreferences("media_identity", MODE_PRIVATE) }
+    private var lastMediaKey: MediaKey? = null
+    private var runtimeStarted = false
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopRuntime()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                if (!runtimeStarted) startRuntime(intent)
+                return START_STICKY
+            }
+            else -> return START_NOT_STICKY
+        }
+    }
+
+    private fun startRuntime(intent: Intent) {
+        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+        @Suppress("DEPRECATION")
+        val data = intent.getParcelableExtra<Intent>(EXTRA_PROJECTION_DATA)
+        val key = intent.getStringExtra(EXTRA_API_KEY) ?: ApiKeyVault(this).read()
+        if (data == null || key.isNullOrBlank()) {
+            stopSelf()
+            return
+        }
+        apiKey = key
+        createNotificationChannel()
+        startAsForeground()
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projection = runCatching { manager.getMediaProjection(resultCode, data) }.getOrNull()
+        val mediaProjection = projection
+        if (mediaProjection == null) {
+            stopSelf()
+            return
+        }
+        mediaProjection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                mainHandler.post { stopSelf() }
+            }
+        }, mainHandler)
+
+        lastMediaKey = mediaPrefs.getString(PREF_LAST_MEDIA_KEY, null)
+            ?.takeIf { it.isNotBlank() }?.let(::MediaKey)
+        bridge = PlaybackTranslationBridge(
+            audioSource = PlaybackAudioCapture(mediaProjection),
+            engineFactory = LiveTranslationEngineFactory { Gemini4LiveTranslationEngine() },
+            onCaptureError = { message, error -> Log.e(TAG, message, error) },
+        )
+        val activeBridge = bridge ?: return
+        pairer = GeminiTranscriptPairer(SubtitleCoordinator()) {
+            activeBridge.latestCaptureTimestampMs()
+        }
+        overlay = SubtitleOverlayController(this).also {
+            if (Settings.canDrawOverlays(this)) runCatching { it.show() }
+        }
+        listener = createSessionListener()
+        activeBridge.startCapture()
+        monitor = MediaSessionIdentityMonitor(this) { mediaKey ->
+            if (mediaKey == null) {
+                activeBridge.stopMedia(listener)
+            } else {
+                activeBridge.beginMedia(mediaKey, GeminiLiveConfig(key), listener!!)
+            }
+        }
+        try {
+            monitor?.start()
+            runtimeStarted = true
+        } catch (t: Throwable) {
+            Log.e(TAG, "Unable to monitor Android media sessions", t)
+            stopRuntime()
+            stopSelf()
+        }
+    }
+
+    private fun createSessionListener() = object : MediaSessionListener {
+        override fun onMediaChanged(previous: SessionToken?, current: SessionToken) {
+            val oldKey = previous?.mediaKey ?: lastMediaKey
+            if (oldKey != null && oldKey != current.mediaKey) {
+                repository.clearMediaHistory(oldKey)
+            }
+            lastMediaKey = current.mediaKey
+            mediaPrefs.edit().putString(PREF_LAST_MEDIA_KEY, current.mediaKey.value).apply()
+            applyEffects(pairer?.activate(current).orEmpty())
+        }
+
+        override fun onEngineEvent(event: GeminiLiveEvent) {
+            applyEffects(pairer?.accept(event).orEmpty())
+        }
+
+        override fun onSessionStopped(previous: SessionToken?) {
+            if (previous != null) applyEffects(pairer?.stopSession(previous).orEmpty())
+        }
+    }
+
+    private fun applyEffects(effects: List<CoordinatorEffect>) {
+        effects.forEach { effect ->
+            when (effect) {
+                is CoordinatorEffect.Persist -> {
+                    runCatching { repository.commit(effect.segment) }
+                        .onFailure { Log.e(TAG, "Unable to persist committed subtitle", it) }
+                }
+                is CoordinatorEffect.Render -> overlay?.render(effect.snapshot)
+                is CoordinatorEffect.Rejected -> Log.w(TAG, "Subtitle event rejected: ${effect.reason}")
+            }
+        }
+    }
+
+    private fun startAsForeground() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "SimulSub 实时翻译", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val stopIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, SubtitleForegroundService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("SimulSub 正在运行")
+            .setContentText("等待活动媒体会话并翻译音频")
+            .setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .addAction(android.R.drawable.ic_media_pause, "停止", stopIntent)
+            .build()
+    }
+
+    private fun stopRuntime() {
+        if (!runtimeStarted && bridge == null && projection == null) return
+        monitor?.stop()
+        monitor = null
+        bridge?.stopMedia(listener)
+        bridge?.close()
+        bridge = null
+        pairer = null
+        overlay?.close()
+        overlay = null
+        projection?.stop()
+        projection = null
+        listener = null
+        runtimeStarted = false
+    }
+
+    override fun onDestroy() {
+        stopRuntime()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_START = "io.github.korenkrita.simulsub.action.START"
+        const val ACTION_STOP = "io.github.korenkrita.simulsub.action.STOP"
+        const val EXTRA_RESULT_CODE = "projection_result_code"
+        const val EXTRA_PROJECTION_DATA = "projection_data"
+        const val EXTRA_API_KEY = "gemini_api_key"
+        private const val TAG = "SimulSub"
+        private const val CHANNEL_ID = "simulsub_translation"
+        private const val NOTIFICATION_ID = 4107
+        private const val PREF_LAST_MEDIA_KEY = "last_media_key"
+    }
+}
