@@ -583,7 +583,7 @@ class CaptionSession(private val host: SessionHost) {
             // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
             // now cuts at 5 s rather than 7 s, reducing the worst-case wait during continuous speech.
             // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
-            val allowLocalFallback = m.supportsLocalAsrFallback
+            val allowLocalFallback = models.supportsLocalAsrFallback
             val localFallback = java.util.concurrent.atomic.AtomicBoolean(allowLocalFallback)
             localFallbackForClose = localFallback
             // Once a Live connection fails, stay on local ASR for this session. This avoids late local jobs racing
