@@ -50,7 +50,7 @@ class GeminiLiveProtocolTest {
 
     @Test fun subtitleOutputUsesTranslationTranscriptAndIgnoresGeneratedAudio() {
         val parsed = GeminiLiveProtocol.parse(
-            """{"serverContent":{"outputTranscription":{"text":"你好"},"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AA=="}}]}}"""
+            """{"serverContent":{"outputTranscription":{"text":"你好"},"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AA=="}}]}}}"""
         ) as ParsedMessage.Content
         assertEquals("你好", parsed.outputTranscript)
     }
