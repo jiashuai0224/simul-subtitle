@@ -160,9 +160,8 @@ class SubtitleForegroundService : Service() {
         val activeListener = listener ?: return
         if (active && packageName.isNotBlank()) {
             hookMediaActive = true
-            // The current LSPosed adapter supplies room lifecycle; PCM remains sourced from Android
-            // playback capture, matching the reference implementation. Hook PCM is a future optional source.
-            compositeSource?.selectSource(AudioSourceKind.ANDROID_PLAYBACK)
+            // TikTok process now supplies normalized PCM through the authenticated local socket.
+            compositeSource?.selectSource(AudioSourceKind.LSPOSED_HOOK)
             val key = MediaKey("hook:$packageName:${roomId.ifBlank { "live" }}")
             activeBridge.beginMedia(key, GeminiLiveConfig(apiKey ?: return), activeListener)
         } else {
