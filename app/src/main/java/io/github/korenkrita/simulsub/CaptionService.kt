@@ -147,7 +147,10 @@ class CaptionService : Service(), SessionHost {
     override fun openAudio(log: SessionLog?): AudioSource {
         val p = projection ?: error("屏幕共享已结束")
         val capture = synchronized(audioCaptureLock) {
-            audioCapture ?: PersistentAudioCapture(p).also { audioCapture = it }
+            audioCapture ?: PersistentAudioCapture(p).also {
+                audioCapture = it
+                it.start()
+            }
         }
         return capture.subscribe()
     }
@@ -170,7 +173,7 @@ class CaptionService : Service(), SessionHost {
         @Volatile private var running = true
         @Volatile private var failure: String? = null
         private val recorder: AudioRecord
-        private val reader: Thread
+        @Volatile private var reader: Thread? = null
 
         init {
             val cfg = AudioPlaybackCaptureConfiguration.Builder(p)
@@ -201,6 +204,10 @@ class CaptionService : Service(), SessionHost {
                 running = false
                 throw e
             }
+        }
+
+        fun start() {
+            check(running) { failure ?: "系统音频采集已停止" }
             reader = Thread({ captureLoop() }, "simulsub-audio-capture").also { it.start() }
         }
 
