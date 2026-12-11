@@ -169,9 +169,10 @@ class RateLimitFallbackMt(
                     announcedFallback = true
                 }
                 transientReason != null -> {
-                    // A dead socket or a 5xx must not occupy the only final-translation worker again and again.
-                    // Use the keyless backup now; let one request probe the primary after a short cooldown.
-                    delayMs = NETWORK_FAILURE_COOLDOWN_MS
+                    // A first-token timeout is ambiguous: the service may only be briefly slow, not offline.
+                    // Still use the backup for this caption, but probe the primary again sooner than for a dead socket.
+                    delayMs = if (transientReason == FIRST_CONTENT_TIMEOUT) FIRST_CONTENT_FAILURE_COOLDOWN_MS
+                        else NETWORK_FAILURE_COOLDOWN_MS
                     cooldownUntil = clock() + delayMs
                     announcedFallback = true
                 }
@@ -215,6 +216,7 @@ class RateLimitFallbackMt(
         result ?: return null
         val error = result.error.orEmpty()
         if (error == "cancelled" || error == "bad url") return null
+        if (error.startsWith("no content", ignoreCase = true)) return FIRST_CONTENT_TIMEOUT
         if (result.http == 0) {
             return if (error.contains("timeout", ignoreCase = true)) "network_timeout" else "network_error"
         }
@@ -255,6 +257,9 @@ class RateLimitFallbackMt(
         const val DEFAULT_COOLDOWN_MS = 60_000L
         /** Keep a transiently failing primary off the final worker's critical path for a short window. */
         const val NETWORK_FAILURE_COOLDOWN_MS = 15_000L
+        /** A missing first token may be a brief provider stall; retry the primary after 5 s, not 15 s. */
+        const val FIRST_CONTENT_FAILURE_COOLDOWN_MS = 5_000L
+        private const val FIRST_CONTENT_TIMEOUT = "first_content_timeout"
         const val MIN_COOLDOWN_MS = 5_000L
         const val MAX_COOLDOWN_MS = 5 * 60_000L
         const val PROBE_FAILURE_COOLDOWN_MS = 30_000L
