@@ -4,3 +4,6 @@
 
 # Exception class names are written to session logs (Jev.kt Calls.why: e.javaClass.name); keep them readable.
 -keepnames class * extends java.lang.Throwable
+
+# LSPosed loads this entry point by its literal class name from assets/xposed_init.
+-keep class io.github.korenkrita.simulsub.hook.TikTokHook { *; }
