@@ -225,7 +225,7 @@ class Pipeline(
     private val drafts: () -> Boolean = { true },
     /** After each real request to the translator (jev false) or Jev (true), on a worker thread; must not block. */
     private val onService: (jev: Boolean, call: ServiceCall) -> Unit = { _, _ -> },
-    /** Maximum time a translation may wait in the MT queue; expired jobs are dropped without retry. */
+    /** Maximum time a disposable draft may wait in the MT queue; final translations are retained. */
     private val maxMtQueueWaitMs: Long = 5_000L,
 ) {
     private class Queued(val job: AsrJob, val submittedAt: Long)
@@ -958,20 +958,12 @@ class Pipeline(
             if (!j.q.job.isFinal && skipDisplayDraft()) continue
             val job = j.q.job
             val queueWaitMs = (clock() - j.asrEndAt).coerceAtLeast(0)
-            if (queueWaitMs > maxMtQueueWaitMs) {
-                // takeMatching() has already moved a final into inFlightFinals. Release both counters here so
-                // a timed-out segment cannot keep overload active or block the following captions.
-                val backlog = synchronized(lock) {
-                    if (job.isFinal) {
-                        pendingFinalAudioMs = (pendingFinalAudioMs - audioMs(job)).coerceAtLeast(0)
-                        inFlightFinals--
-                    }
-                    pendingFinals() + inFlightFinals
-                }
+            if (!job.isFinal && queueWaitMs > maxMtQueueWaitMs) {
+                // Drafts are disposable; a confirmed final is not. Final backlog is bounded by
+                // pendingFinalAudioMs / FINAL_RESERVE_MS and must be translated even after a long wait.
                 log(mapOf("ev" to "mt_queue_expired", "seg" to job.segmentId, "rev" to job.revision,
-                    "final" to job.isFinal, "queue_wait_ms" to queueWaitMs,
-                    "max_wait_ms" to maxMtQueueWaitMs, "audio_ms" to audioMs(job), "reason" to "queue_timeout"))
-                onBacklog(backlog)
+                    "final" to false, "queue_wait_ms" to queueWaitMs,
+                    "max_wait_ms" to maxMtQueueWaitMs, "audio_ms" to audioMs(job), "reason" to "draft_queue_timeout"))
                 continue
             }
             val start = clock()
@@ -1216,16 +1208,15 @@ class Pipeline(
     // caller holds lock. Prune stale MT work before the audio-budget overload check, so a blocked
     // network request cannot let already-expired queue entries stop audio capture or grow memory.
     private fun pruneExpiredMtQueueLocked(now: Long) {
-        val expired = mtQueue.filter { now - it.asrEndAt > maxMtQueueWaitMs }
-        if (expired.isEmpty()) return
-        mtQueue.removeIf { now - it.asrEndAt > maxMtQueueWaitMs }
-        expired.forEach { j ->
+        val expiredDrafts = mtQueue.filter { !it.q.job.isFinal && now - it.asrEndAt > maxMtQueueWaitMs }
+        if (expiredDrafts.isEmpty()) return
+        mtQueue.removeIf { !it.q.job.isFinal && now - it.asrEndAt > maxMtQueueWaitMs }
+        expiredDrafts.forEach { j ->
             val job = j.q.job
             val waited = (now - j.asrEndAt).coerceAtLeast(0)
-            if (job.isFinal) pendingFinalAudioMs = (pendingFinalAudioMs - audioMs(job)).coerceAtLeast(0)
             log(mapOf("ev" to "mt_queue_expired", "seg" to job.segmentId, "rev" to job.revision,
-                "final" to job.isFinal, "queue_wait_ms" to waited,
-                "max_wait_ms" to maxMtQueueWaitMs, "audio_ms" to audioMs(job), "reason" to "queue_timeout"))
+                "final" to false, "queue_wait_ms" to waited,
+                "max_wait_ms" to maxMtQueueWaitMs, "audio_ms" to audioMs(job), "reason" to "draft_queue_timeout"))
         }
     }
 
