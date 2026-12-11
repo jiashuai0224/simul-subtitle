@@ -87,17 +87,21 @@ class MediaSessionListenerService : NotificationListenerService() {
     }
 
     private fun send(item: MediaSnapshot) {
-        val intent = Intent(CaptionService.ACTION_MEDIA_SESSION).setPackage(packageName)
+        if (!CaptionService.running) return
+        val intent = Intent(this, CaptionService::class.java).setAction(CaptionService.ACTION_MEDIA_SESSION)
             .putExtra(CaptionService.EXTRA_MEDIA_PACKAGE, item.packageName)
             .putExtra(CaptionService.EXTRA_MEDIA_ID, item.mediaId)
             .putExtra(CaptionService.EXTRA_MEDIA_TITLE, item.title)
             .putExtra(CaptionService.EXTRA_MEDIA_PLAYING, true)
-        sendBroadcast(intent)
+        runCatching { startService(intent) }.onFailure { Log.w(TAG, "Cannot deliver media session event", it) }
     }
 
     private fun sendStopped() {
-        sendBroadcast(Intent(CaptionService.ACTION_MEDIA_SESSION).setPackage(packageName)
-            .putExtra(CaptionService.EXTRA_MEDIA_PLAYING, false))
+        if (!CaptionService.running) return
+        runCatching {
+            startService(Intent(this, CaptionService::class.java).setAction(CaptionService.ACTION_MEDIA_SESSION)
+                .putExtra(CaptionService.EXTRA_MEDIA_PLAYING, false))
+        }.onFailure { Log.w(TAG, "Cannot deliver stopped media session event", it) }
     }
 
     private data class MediaSnapshot(
