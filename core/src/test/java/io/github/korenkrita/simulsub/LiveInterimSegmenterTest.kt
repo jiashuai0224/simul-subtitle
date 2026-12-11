@@ -49,6 +49,17 @@ class LiveInterimSegmenterTest {
     }
 
     @Test
+    fun aRegressiveShorterHypothesisIsNotCommittedImmediately() {
+        val segmenter = LiveInterimSegmenter()
+        val full = "主播连续说话时已经识别出的稳定文本后面还有更多内容"
+        val shorter = full.take(20)
+
+        assertNull(segmenter.offer(full, 5_000L))
+        assertNull(segmenter.offer(shorter, 5_000L))
+        assertEquals(shorter, segmenter.offer(shorter, 5_000L)?.text)
+    }
+
+    @Test
     fun aShortRepeatedFinalIsDroppedButARepeatedInterimCanBeNewSpeech() {
         val segmenter = LiveInterimSegmenter()
         segmenter.commit("主播已经说过的完整片段")
