@@ -47,6 +47,8 @@ class GeminiLiveAsr(
     @Volatile private var audioBytesSent = 0L
     @Volatile private var setupSent = false
     private val finalTracker = TranscriptDeltaTracker()
+    /** Suppresses exact cumulative repeats that reappear after Gemini starts a new server turn. */
+    private val recentFinalDeduper = RecentTranscriptDeduper()
     /** Confirmed text already committed during this server turn; interim snapshots may repeat this prefix. */
     private var finalCommittedPrefix = ""
     private var lastInterimSnapshot = ""
@@ -67,6 +69,9 @@ class GeminiLiveAsr(
             audioChunksSent = 0L
             audioBytesSent = 0L
             setupSent = false
+            finalTracker.reset()
+            recentFinalDeduper.reset()
+            resetTranscriptState()
             diagnostic("start", "model=$model keyPresent=true")
             connect()
         } else {
@@ -291,15 +296,22 @@ class GeminiLiveAsr(
             val final = content.optJSONObject("inputTranscription")?.optString("text").orEmpty().trim()
             var deliveredFinal = false
             if (final.isNotEmpty()) {
-                val delta = finalTracker.acceptFinal(final)
-                if (delta.isNotEmpty()) {
-                    if (firstTranscriptAt == 0L) {
-                        firstTranscriptAt = System.currentTimeMillis()
-                        diagnostic("first_final_transcript", "startupMs=${elapsed(startupAt)} sinceAudioMs=${elapsed(firstAudioSentAt)} chars=${delta.length}")
+                val rawDelta = finalTracker.acceptFinal(final)
+                if (rawDelta.isNotEmpty()) {
+                    // Keep the raw confirmed prefix for stripping interim snapshots from this server turn;
+                    // only the genuinely new cross-turn tail is sent to the caption pipeline.
+                    val delta = recentFinalDeduper.accept(rawDelta)
+                    finalCommittedPrefix = appendTranscript(finalCommittedPrefix, rawDelta)
+                    if (delta.isNotEmpty()) {
+                        if (firstTranscriptAt == 0L) {
+                            firstTranscriptAt = System.currentTimeMillis()
+                            diagnostic("first_final_transcript", "startupMs=${elapsed(startupAt)} sinceAudioMs=${elapsed(firstAudioSentAt)} chars=${delta.length}")
+                        }
+                        diagnostic("final_transcript", "chars=${delta.length} rawChars=${rawDelta.length} totalAudioChunks=$audioChunksSent")
+                        listener.onFinal(delta)
+                    } else {
+                        diagnostic("duplicate_final_suppressed", "chars=${rawDelta.length}")
                     }
-                    diagnostic("final_transcript", "chars=${delta.length} totalAudioChunks=$audioChunksSent")
-                    finalCommittedPrefix = appendTranscript(finalCommittedPrefix, delta)
-                    listener.onFinal(delta)
                     // A single server message can carry both a confirmed prefix and a newer interim tail.
                     // Prefer an interim snapshot from this message. If it has no interim payload, only reuse
                     // the previous snapshot when it demonstrably contains the newly confirmed prefix; otherwise
