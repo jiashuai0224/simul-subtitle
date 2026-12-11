@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
@@ -11,8 +12,8 @@ import android.os.Looper
 import io.github.korenkrita.simulsub.domain.MediaKey
 
 /**
- * Resolves ordinary video/audio playback to stable media identities.
- * LIVE integrations can feed the same MediaKey contract through the hook adapter.
+ * Resolves ordinary video/audio playback to media identities and observes metadata changes inside
+ * an existing controller, not only additions/removals from the active-session list.
  */
 class MediaSessionIdentityMonitor(
     context: Context,
@@ -22,6 +23,7 @@ class MediaSessionIdentityMonitor(
     private val manager = appContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
     private val listenerComponent = ComponentName(appContext, MediaSessionAccessService::class.java)
     private val handler = Handler(Looper.getMainLooper())
+    private val callbacks = mutableMapOf<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
     private var lastKey: MediaKey? = null
     private var started = false
 
@@ -34,7 +36,7 @@ class MediaSessionIdentityMonitor(
         started = true
         try {
             manager.addOnActiveSessionsChangedListener(callback, listenerComponent, handler)
-            update(manager.getActiveSessions(listenerComponent))
+            refresh()
         } catch (t: SecurityException) {
             started = false
             onIdentityChanged(null)
@@ -49,19 +51,44 @@ class MediaSessionIdentityMonitor(
     }
 
     private fun update(controllers: List<MediaController>) {
+        observeControllers(controllers)
         val candidate = controllers.firstOrNull { controller ->
             val state = controller.playbackState?.state
             state == PlaybackState.STATE_PLAYING ||
                 state == PlaybackState.STATE_BUFFERING ||
                 state == PlaybackState.STATE_CONNECTING
         } ?: controllers.firstOrNull { controller ->
-            val state = controller.playbackState?.state
-            state == PlaybackState.STATE_PAUSED
+            controller.playbackState?.state == PlaybackState.STATE_PAUSED
         }
         val next = candidate?.let(::mediaKey)
         if (next != lastKey) {
             lastKey = next
             onIdentityChanged(next)
+        }
+    }
+
+    private fun observeControllers(controllers: List<MediaController>) {
+        val activeTokens = controllers.map { it.sessionToken }.toSet()
+        callbacks.keys.filterNot { it in activeTokens }.toList().forEach { token ->
+            callbacks.remove(token)?.let { (controller, observer) ->
+                runCatching { controller.unregisterCallback(observer) }
+            }
+        }
+        controllers.forEach { controller ->
+            val token = controller.sessionToken
+            if (callbacks.containsKey(token)) return@forEach
+            val observer = object : MediaController.Callback() {
+                override fun onPlaybackStateChanged(state: PlaybackState?) { refresh() }
+                override fun onMetadataChanged(metadata: MediaMetadata?) { refresh() }
+                override fun onSessionDestroyed() {
+                    callbacks.remove(token)?.let { (owner, registered) ->
+                        runCatching { owner.unregisterCallback(registered) }
+                    }
+                    refresh()
+                }
+            }
+            callbacks[token] = controller to observer
+            runCatching { controller.registerCallback(observer, handler) }
         }
     }
 
@@ -80,6 +107,10 @@ class MediaSessionIdentityMonitor(
         if (!started) return
         started = false
         runCatching { manager.removeOnActiveSessionsChangedListener(callback) }
+        callbacks.values.forEach { (controller, observer) ->
+            runCatching { controller.unregisterCallback(observer) }
+        }
+        callbacks.clear()
         if (lastKey != null) {
             lastKey = null
             onIdentityChanged(null)
