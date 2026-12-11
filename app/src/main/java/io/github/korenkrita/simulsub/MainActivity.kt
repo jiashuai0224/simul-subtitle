@@ -805,6 +805,16 @@ class MainActivity : Activity() {
         box.addView(asrKeyRow)
         box.addView(hint("设置后，Gemini Live 将作为主语音识别引擎，实时音频会发送到 Google；连接失败时自动回退到本地 ReazonSpeech。模型在云端运行，无需下载或额外打包模型文件。API Key 使用 Android Keystore 加密保存在本机，不写入诊断日志。"))
 
+        box = group(root, "普通视频自动模式")
+        switchRow(box, "自动识别正在播放的视频", "开启后，在你已启动字幕并授权通知访问时，自动跟随系统可识别的媒体会话。切换到不同视频会清空当前字幕和会话历史；暂停同一视频不会清空。部分应用不提供媒体标题/媒体 ID，或禁止系统捕获音频时，无法自动识别或翻译。", prefs.autoVideoCapture) { enabled ->
+            prefs.autoVideoCapture = enabled
+            if (enabled) {
+                try { startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }
+                catch (_: Exception) { Toast.makeText(this, "请在系统设置中开启 SimulSub 的通知使用权", Toast.LENGTH_LONG).show() }
+            }
+        }
+        box.addView(hint("说明：此开关不会绕过 Android 的屏幕录制/音频捕获授权。请先在首页点击「开始字幕」并允许捕获；自动模式只在字幕服务运行期间工作。TikTok 直播仍由 LSPosed Hook 自动接管。"))
+
         box = group(root, "内容")
         box.addView(label("内容类型"))
         // the scenes: the built-ins and the user's own; 编辑 the one in use, 新建 another (a running session: from the
