@@ -142,8 +142,15 @@ class MediaSessionController(
                     reconnectAttempts = 0
                     drainPendingAudioLocked(engine)
                 }
-                is GeminiLiveEvent.GoAway,
-                is GeminiLiveEvent.Closed -> scheduleReconnectLocked(engine, token)
+                is GeminiLiveEvent.GoAway -> scheduleReconnectLocked(engine, token)
+                is GeminiLiveEvent.Closed -> {
+                    if (isRetryableClose(event)) scheduleReconnectLocked(engine, token)
+                    else {
+                        activeEngine = null
+                        runCatching { engine.close() }
+                        pendingAudio.clear()
+                    }
+                }
                 is GeminiLiveEvent.Failed -> {
                     if (isRetryable(event)) scheduleReconnectLocked(engine, token)
                     else {
@@ -163,8 +170,11 @@ class MediaSessionController(
     private fun isRetryable(event: GeminiLiveEvent.Failed): Boolean {
         val code = event.category.removePrefix("HTTP_").toIntOrNull()
         return event.category in setOf("WEBSOCKET", "AUDIO_SEND", "CONNECT") ||
-            code == 429 || (code != null && code >= 500)
+            code == 429 || (code != null && code in 500..599)
     }
+
+    private fun isRetryableClose(event: GeminiLiveEvent.Closed): Boolean =
+        event.code in setOf(1001, 1006, 1011, 1012, 1013)
 
     private fun scheduleReconnectLocked(engine: LiveTranslationEngine, token: SessionToken) {
         if (activeToken != token || activeEngine !== engine || reconnectFuture != null) return
