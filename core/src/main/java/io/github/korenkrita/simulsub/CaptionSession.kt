@@ -984,6 +984,8 @@ class CaptionSession(private val host: SessionHost) {
     }
 
     private fun onCaption(c: Caption, log: SessionLog?) {
+        // Room switch invalidates every late callback before it can enter transcript/history or update the board.
+        if (stopping) return
         // a failed translation is kept as shown ("[翻译失败] …"); a segment with nothing to show is not a sentence
         if (c.isFinal && c.zh.isNotEmpty()) transcript?.sentence(c.segmentId, c.ja, c.zh)
         val t = c.timing
