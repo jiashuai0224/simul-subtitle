@@ -163,7 +163,12 @@ class SubtitleForegroundService : Service() {
             // TikTok process now supplies normalized PCM through the authenticated local socket.
             compositeSource?.selectSource(AudioSourceKind.LSPOSED_HOOK)
             val key = MediaKey("hook:$packageName:${roomId.ifBlank { "live" }}")
-            activeBridge.beginMedia(key, GeminiLiveConfig(apiKey ?: return), activeListener)
+            // Close the previous transport epoch before accepting the new room's PCM. This also
+            // forces the TikTok sender to reconnect and discard any queued frames from the old room.
+            if (activeBridge.activeSession()?.mediaKey != key) {
+                activeBridge.stopMedia(activeListener)
+                activeBridge.beginMedia(key, GeminiLiveConfig(apiKey ?: return), activeListener)
+            }
         } else {
             hookMediaActive = false
             activeBridge.stopMedia(activeListener)
