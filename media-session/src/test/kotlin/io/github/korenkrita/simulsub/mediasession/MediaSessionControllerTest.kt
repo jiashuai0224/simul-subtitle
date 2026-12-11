@@ -202,6 +202,9 @@ class MediaSessionControllerTest {
         assertFalse(controller.sendAudioFrame(PcmAudioFrame(byteArrayOf(1, 2), 999L)))
         assertTrue(controller.sendAudioFrame(PcmAudioFrame(byteArrayOf(3, 4), 1001L)))
         assertEquals(1001L, controller.latestAudioTimestampMs())
+        assertTrue("audio is buffered until Gemini setupComplete", engines.single().sent.isEmpty())
+        engines.single().emit(GeminiLiveEvent.Ready(controller.activeSession()!!))
+        assertEquals(1, engines.single().sent.size)
         controller.close()
     }
 
