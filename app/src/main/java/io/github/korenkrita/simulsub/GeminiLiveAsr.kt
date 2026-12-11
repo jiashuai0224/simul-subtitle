@@ -206,6 +206,7 @@ class GeminiLiveAsr(
                     if (code == null || isRetryableStatus(code)) {
                         // A transport/server interruption is not a reason to permanently abandon cloud ASR.
                         // Commit the visible hypothesis, retain unsent audio, and retry with backoff.
+                        flushPendingFinal()
                         listener.onTurnComplete()
                         synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
                         listener.onStatus("Gemini 网络暂时中断，正在自动重连…")
@@ -214,6 +215,7 @@ class GeminiLiveAsr(
                         // Preserve the last cloud hypothesis before CaptionSession switches to local ASR.
                         // Otherwise a permanent auth/model error can discard a visible draft that has no local
                         // segment left to replay.
+                        flushPendingFinal()
                         listener.onTurnComplete()
                         synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
                         val suffix = " HTTP $code"
@@ -241,6 +243,7 @@ class GeminiLiveAsr(
                     listener.onStatus("Gemini 服务暂时不可用（$code），正在自动重连…")
                 } else {
                     // Flush the last hypothesis before the listener enables local fallback.
+                    flushPendingFinal()
                     listener.onTurnComplete()
                     resetTranscriptState()
                     listener.onError("Gemini API 错误 $code：$message")
@@ -329,6 +332,7 @@ class GeminiLiveAsr(
                 else if (final.isNotEmpty()) listener.onInterim("")
             }
             if (content.optBoolean("turnComplete")) {
+                flushPendingFinal()
                 listener.onTurnComplete()
                 finalTracker.reset()
                 finalCommittedPrefix = ""
@@ -390,6 +394,7 @@ class GeminiLiveAsr(
         setupTimeout = null
         // Commit the last visible hypothesis before rotating the server turn. Audio already sent
         // cannot be replayed, but unsent chunks must survive the reconnect.
+        flushPendingFinal()
         listener.onTurnComplete()
         resetTranscriptState()
         val old = socket
@@ -423,6 +428,7 @@ class GeminiLiveAsr(
         if (!running.get()) return
         // Stop/overload can happen before the server sends turnComplete. Commit the last visible interim
         // while the listener and pipeline are still active, then close the socket.
+        flushPendingFinal()
         listener.onTurnComplete()
         close()
     }
