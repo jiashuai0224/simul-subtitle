@@ -377,6 +377,46 @@ class TranslationTest {
     }
 
     @Test
+    fun healthyPrimaryRequestsAreNotSerializedAsRecoveryProbes() {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val primaryCalls = java.util.concurrent.atomic.AtomicInteger()
+        val backupCalls = java.util.concurrent.atomic.AtomicInteger()
+        val primary = object : Mt {
+            override fun translate(prompt: String): MtResult {
+                val call = primaryCalls.incrementAndGet()
+                if (call == 1) {
+                    entered.countDown()
+                    check(release.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                }
+                return MtResult("Gemini 请求 $call", 'e', 1, 1)
+            }
+            override fun cancel() {}
+        }
+        val backup = object : Mt {
+            override fun translate(prompt: String): MtResult {
+                backupCalls.incrementAndGet()
+                return MtResult("Google 备用译文", 'e', 1, 1)
+            }
+            override fun cancel() {}
+        }
+        val mt = RateLimitFallbackMt(primary, backup)
+        val first = java.util.concurrent.atomic.AtomicReference<MtResult?>()
+        val worker = Thread { first.set(mt.translate(byokUser("第一句"))) }
+        worker.start()
+        assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+        val second = mt.translate(byokUser("第二句"))
+        release.countDown()
+        worker.join(2_000)
+
+        assertEquals("Gemini 请求 2", second?.text)
+        assertEquals("Gemini 请求 1", first.get()?.text)
+        assertEquals(2, primaryCalls.get())
+        assertEquals(0, backupCalls.get())
+    }
+
+    @Test
     fun backupRateLimitIsNotRetriedAsAGeminiRateLimit() {
         val primary = object : Mt {
             override fun translate(prompt: String) =
