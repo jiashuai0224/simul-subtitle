@@ -16,6 +16,9 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import io.github.korenkrita.simulsub.audiocapture.AudioSourceKind
+import io.github.korenkrita.simulsub.audiocapture.CompositePcmAudioSource
+import io.github.korenkrita.simulsub.audiocapture.HookAudioCaptureAdapter
 import io.github.korenkrita.simulsub.audiocapture.PlaybackAudioCapture
 import io.github.korenkrita.simulsub.audiocapture.PlaybackTranslationBridge
 import io.github.korenkrita.simulsub.coordinator.GeminiTranscriptPairer
@@ -33,6 +36,9 @@ import io.github.korenkrita.simulsub.storage.SqliteSubtitleRepository
 class SubtitleForegroundService : Service() {
     private var projection: MediaProjection? = null
     private var bridge: PlaybackTranslationBridge? = null
+    private var compositeSource: CompositePcmAudioSource? = null
+    private var hookAudioSource: HookAudioCaptureAdapter? = null
+    private var hookMediaActive = false
     private var pairer: GeminiTranscriptPairer? = null
     private var monitor: MediaSessionIdentityMonitor? = null
     private var overlay: SubtitleOverlayController? = null
@@ -54,6 +60,10 @@ class SubtitleForegroundService : Service() {
             }
             ACTION_START -> {
                 if (!runtimeStarted) startRuntime(intent)
+                return START_STICKY
+            }
+            ACTION_HOOK_MEDIA_CHANGED -> {
+                handleHookMediaEvent(intent)
                 return START_STICKY
             }
             else -> return START_NOT_STICKY
@@ -87,8 +97,15 @@ class SubtitleForegroundService : Service() {
 
         lastMediaKey = mediaPrefs.getString(PREF_LAST_MEDIA_KEY, null)
             ?.takeIf { it.isNotBlank() }?.let(::MediaKey)
+        val hookSource = HookAudioCaptureAdapter()
+        val source = CompositePcmAudioSource(PlaybackAudioCapture(mediaProjection), hookSource)
+        hookAudioSource = hookSource
+        compositeSource = source
+        HookAudioFrameReceiver.setSubmitter { pcm, timestamp ->
+            hookAudioSource?.submitFrame(pcm, timestamp)
+        }
         bridge = PlaybackTranslationBridge(
-            audioSource = PlaybackAudioCapture(mediaProjection),
+            audioSource = source,
             engineFactory = LiveTranslationEngineFactory { Gemini4LiveTranslationEngine() },
             onCaptureError = { message, error -> Log.e(TAG, message, error) },
         )
@@ -102,10 +119,13 @@ class SubtitleForegroundService : Service() {
         listener = createSessionListener()
         activeBridge.startCapture()
         monitor = MediaSessionIdentityMonitor(this) { mediaKey ->
-            if (mediaKey == null) {
-                activeBridge.stopMedia(listener)
-            } else {
-                activeBridge.beginMedia(mediaKey, GeminiLiveConfig(key), listener!!)
+            if (!hookMediaActive) {
+                if (mediaKey == null) {
+                    activeBridge.stopMedia(listener)
+                } else {
+                    compositeSource?.selectSource(AudioSourceKind.ANDROID_PLAYBACK)
+                    activeBridge.beginMedia(mediaKey, GeminiLiveConfig(key), listener!!)
+                }
             }
         }
         try {
@@ -115,6 +135,25 @@ class SubtitleForegroundService : Service() {
             Log.e(TAG, "Unable to monitor Android media sessions", t)
             stopRuntime()
             stopSelf()
+        }
+    }
+
+    private fun handleHookMediaEvent(intent: Intent) {
+        if (!runtimeStarted) return
+        val packageName = intent.getStringExtra(HookMediaEventReceiver.EXTRA_PACKAGE_NAME).orEmpty()
+        val roomId = intent.getStringExtra(HookMediaEventReceiver.EXTRA_ROOM_ID).orEmpty()
+        val active = intent.getBooleanExtra(HookMediaEventReceiver.EXTRA_ACTIVE, true)
+        val activeBridge = bridge ?: return
+        val activeListener = listener ?: return
+        if (active && packageName.isNotBlank()) {
+            hookMediaActive = true
+            compositeSource?.selectSource(AudioSourceKind.LSPOSED_HOOK)
+            val key = MediaKey("hook:$packageName:${roomId.ifBlank { "live" }}")
+            activeBridge.beginMedia(key, GeminiLiveConfig(apiKey ?: return), activeListener)
+        } else {
+            hookMediaActive = false
+            activeBridge.stopMedia(activeListener)
+            monitor?.refresh(force = true)
         }
     }
 
@@ -194,9 +233,13 @@ class SubtitleForegroundService : Service() {
         if (!runtimeStarted && bridge == null && projection == null) return
         monitor?.stop()
         monitor = null
+        hookMediaActive = false
+        HookAudioFrameReceiver.setSubmitter(null)
         bridge?.stopMedia(listener)
         bridge?.close()
         bridge = null
+        compositeSource = null
+        hookAudioSource = null
         pairer = null
         overlay?.close()
         overlay = null
@@ -216,6 +259,7 @@ class SubtitleForegroundService : Service() {
     companion object {
         const val ACTION_START = "io.github.korenkrita.simulsub.action.START"
         const val ACTION_STOP = "io.github.korenkrita.simulsub.action.STOP"
+        const val ACTION_HOOK_MEDIA_CHANGED = "io.github.korenkrita.simulsub.action.HOOK_MEDIA_CHANGED_INTERNAL"
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_PROJECTION_DATA = "projection_data"
         const val EXTRA_API_KEY = "gemini_api_key"
