@@ -40,8 +40,8 @@ jobs:
           ./setup.sh
       - name: Run core and Android unit tests
         run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest
-      - name: Build release APK and LSPosed companion module
-        run: ./gradlew --no-daemon :app:assembleRelease :hook:assembleDebug
+      - name: Build release APK
+        run: ./gradlew --no-daemon :app:assembleRelease
       - name: Sign release APK
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 }}
@@ -83,6 +83,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SimulSub-Gemini-native-Android
-          path: |
-            app/build/outputs/apk/release/SimulSub-Gemini-signed.apk
-            hook/build/outputs/apk/debug/hook-debug.apk
+          path: app/build/outputs/apk/release/SimulSub-Gemini-signed.apk

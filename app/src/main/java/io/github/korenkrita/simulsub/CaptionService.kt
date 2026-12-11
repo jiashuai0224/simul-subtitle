@@ -400,7 +400,7 @@ class CaptionService : Service(), SessionHost {
             return
         }
         roomRestartInProgress = true
-        old.stop()
+        old.stopForRoomSwitch()
         Thread({
             old.awaitStopped()
             main.post {

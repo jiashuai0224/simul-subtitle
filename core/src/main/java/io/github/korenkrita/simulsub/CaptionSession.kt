@@ -129,6 +129,8 @@ class CaptionSession(private val host: SessionHost) {
      * and cancels the audio, so nothing is ever freed while another thread is still inside it.
      */
     @Volatile private var stopping = false
+    /** Room switches discard all queued/in-flight translations instead of draining old-room captions. */
+    @Volatile private var discardPendingOnStop = false
     /** Guards [pipeline] so stop never races the session thread's release. */
     private val cancelLock = Any()
     private var pipeline: Pipeline? = null
@@ -1085,6 +1087,11 @@ class CaptionSession(private val host: SessionHost) {
      * Never blocks and never frees native objects: the session thread notices [stopping], finishes, waits for the
      * pipeline workers and releases everything itself. UI thread.
      */
+    fun stopForRoomSwitch() {
+        discardPendingOnStop = true
+        stop()
+    }
+
     fun stop() {
         stopping = true
         pauseTimer?.close(); pauseTimer = null
@@ -1095,7 +1102,7 @@ class CaptionSession(private val host: SessionHost) {
         synchronized(cancelLock) {
             probing?.cancel()
             audio?.cancel()
-            if (drainActive) pipeline?.stop()
+            if (drainActive || discardPendingOnStop) pipeline?.stop()
         }
     }
 

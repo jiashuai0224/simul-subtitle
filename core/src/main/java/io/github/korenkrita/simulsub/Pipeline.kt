@@ -1245,15 +1245,6 @@ class CaptionBoard(private var minFinals: Int = DEFAULT_SENTENCES, private var m
         return true
     }
 
-    /** Drop all state when the owning live-room session is discarded. */
-    @Synchronized
-    fun clear() {
-        finals.clear()
-        draft = null
-        clearedDraftRevision.clear()
-        lastFinal = Long.MIN_VALUE
-    }
-
     /** Settings changed while running. @return true if sentences were removed */
     @Synchronized
     fun setLimits(sentences: Int, chars: Int): Boolean {

@@ -1,4 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="xposed_description">Detects TikTok LIVE room lifecycle and resets SimulSub captions on room changes.</string>
-</resources>
