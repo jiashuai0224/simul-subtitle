@@ -141,7 +141,7 @@ class MediaSessionController(
     }
 
     private fun isRetryable(event: GeminiLiveEvent.Failed): Boolean {
-        val code = event.category.toIntOrNull()
+        val code = event.category.removePrefix("HTTP_").toIntOrNull()
         return event.category in setOf("WEBSOCKET", "AUDIO_SEND", "CONNECT") ||
             code == 429 || (code != null && code >= 500)
     }
