@@ -43,8 +43,10 @@ class CaptionService : Service(), SessionHost {
     private var overlay: CaptionOverlayView? = null
     override val prefs by lazy { Prefs(this) }
     @Volatile private var session: CaptionSession? = null
+    private val activeSessions = java.util.concurrent.ConcurrentHashMap.newKeySet<CaptionSession>()
+    private val modelLock = Any()
+    @Volatile private var sharedModels: SharedSpeechModels? = null
     private var roomActive = true
-    private var roomRestartInProgress = false
     private var pendingRoomLeave: Runnable? = null
     private var lastForcedRoomResetAt = 0L
     /**
@@ -104,17 +106,40 @@ class CaptionService : Service(), SessionHost {
     override val deviceWord = "手机"
     override val endHint = "点字幕再点 ✕ 结束"
 
-    override fun loadModels(asrThreads: Int): SpeechModels {
-        val vad = SileroProb(assets)
-        val asr = runCatching { SherpaAsr(assets, asrThreads) }.getOrElse { vad.release(); throw it }
-        return object : SpeechModels {
-            override val asr: Asr = asr
-            override fun vadProb(frame: FloatArray) = vad.prob(frame)
-            override fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? =
-                prefs.geminiAsrKey?.takeIf { it.isNotBlank() }?.let {
-                    GeminiLiveAsr(it, prefs.geminiAsrModel, listener)
-                }
-            override fun release() { asr.release(); vad.release() }
+    override fun loadModels(asrThreads: Int): SpeechModels = synchronized(modelLock) {
+        sharedModels ?: SharedSpeechModels(asrThreads).also { sharedModels = it }
+    }
+
+    /**
+     * Native local models belong to the foreground service, not to a room. Session leases have a no-op release;
+     * the service releases the single model pair only after every room session has stopped.
+     * Sherpa/VAD entry points are serialized because a room handover may briefly overlap teardown and warm-up.
+     */
+    private inner class SharedSpeechModels(asrThreads: Int) : SpeechModels {
+        private val nativeAsr = SherpaAsr(assets, asrThreads)
+        private val vad = try { SileroProb(assets) } catch (t: Throwable) {
+            nativeAsr.release()
+            throw t
+        }
+        private val asrLock = Any()
+        private val vadLock = Any()
+        override val asr: Asr = object : Asr {
+            override fun recognize(samples: FloatArray): String = synchronized(asrLock) {
+                nativeAsr.recognize(samples)
+            }
+            override fun recognizeTimed(samples: FloatArray): Recognition = synchronized(asrLock) {
+                nativeAsr.recognizeTimed(samples)
+            }
+        }
+        override fun vadProb(frame: FloatArray): Float = synchronized(vadLock) { vad.prob(frame) }
+        override fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? =
+            prefs.geminiAsrKey?.takeIf { it.isNotBlank() }?.let {
+                GeminiLiveAsr(it, prefs.geminiAsrModel, listener)
+            }
+        override fun release() { /* service-owned; a room session only releases its lease */ }
+        fun destroy() {
+            nativeAsr.release()
+            vad.release()
         }
     }
 
@@ -139,6 +164,9 @@ class CaptionService : Service(), SessionHost {
 
     private inner class PersistentAudioCapture(p: MediaProjection) {
         private val subscribers = java.util.concurrent.CopyOnWriteArraySet<Subscriber>()
+        private val historyLock = Any()
+        private val history = ArrayDeque<AudioPacket>()
+        private val historyCapacity = 256 // 8.2 s of bounded room-start audio
         @Volatile private var running = true
         @Volatile private var failure: String? = null
         private val recorder: AudioRecord
@@ -179,12 +207,20 @@ class CaptionService : Service(), SessionHost {
         fun subscribe(): AudioSource {
             check(running) { failure ?: "系统音频采集已停止" }
             val source = Subscriber()
-            subscribers += source
-            if (!running) {
-                subscribers -= source
-                throw IllegalStateException(failure ?: "系统音频采集已停止")
+            synchronized(historyLock) {
+                check(running) { failure ?: "系统音频采集已停止" }
+                history.forEach { source.offer(it) }
+                subscribers += source
             }
             return source
+        }
+
+        /** A new room must never inherit the previous room's buffered audio. */
+        fun resetForRoomChange() {
+            synchronized(historyLock) {
+                history.clear()
+                subscribers.toList().forEach { it.cancel() }
+            }
         }
 
         fun stop() {
@@ -209,7 +245,11 @@ class CaptionService : Service(), SessionHost {
                         (ts.nanoTime + (framesRead - ts.framePosition) * 1_000_000_000L / 16_000L) / 1_000_000L
                     } else monoMs()
                     val packet = AudioPacket(samples.copyOf(n), capturedAt, !hal)
-                    subscribers.forEach { it.offer(packet) }
+                    synchronized(historyLock) {
+                        history.addLast(packet)
+                        while (history.size > historyCapacity) history.removeFirst()
+                        subscribers.forEach { it.offer(packet) }
+                    }
                 }
             } catch (t: Throwable) {
                 if (running) {
@@ -228,7 +268,7 @@ class CaptionService : Service(), SessionHost {
         }
 
         private inner class Subscriber : AudioSource {
-            private val queue = java.util.concurrent.ArrayBlockingQueue<AudioPacket>(64) // about 2 s
+            private val queue = java.util.concurrent.ArrayBlockingQueue<AudioPacket>(256) // bounded 8.2 s live buffer
             @Volatile private var cancelled = false
             @Volatile private var ended = false
             @Volatile private var estimatedValue = true
@@ -479,7 +519,7 @@ class CaptionService : Service(), SessionHost {
         if (!active) {
             val leave = Runnable {
                 pendingRoomLeave = null
-                if (roomActive) { roomActive = false; restartCaptionSession() }
+                if (roomActive) { roomActive = false; audioCapture?.resetForRoomChange(); restartCaptionSession() }
             }
             pendingRoomLeave = leave
             main.postDelayed(leave, ROOM_LEAVE_DEBOUNCE_MS)
@@ -491,37 +531,38 @@ class CaptionService : Service(), SessionHost {
             lastForcedRoomResetAt = now
         }
         if (forceNewRoom || !roomActive) {
+            audioCapture?.resetForRoomChange()
             roomActive = true
             restartCaptionSession()
         }
     }
 
     private fun startCaptionSession() {
-        if (projection == null || !roomActive || session != null || roomRestartInProgress) return
-        CaptionSession(this).also { session = it; it.start() }
+        if (projection == null || !roomActive || session != null) return
+        CaptionSession(this).also {
+            session = it
+            activeSessions += it
+            it.start()
+        }
     }
 
-    /** Release old native resources before opening the next room's audio pipeline. */
+    /**
+     * Detach the old room immediately and start the new room without waiting for old network cancellation.
+     * Native ASR/VAD are service-owned and serialized, so this does not load a second copy of the local models.
+     */
     private fun restartCaptionSession() {
-        overlay?.setLines(listOf(CaptionOverlayView.Line("正在切换直播间…", null, false, -1L)), null)
+        overlay?.setLines(listOf(CaptionOverlayView.Line(
+            if (roomActive) "正在切换直播间…" else "等待进入直播间…", null, false, -1L)), null)
         val old = session
-        if (roomRestartInProgress) { old?.stop(); return }
-        if (old == null) {
-            if (roomActive) startCaptionSession()
-            else overlay?.setLines(listOf(CaptionOverlayView.Line("等待进入直播间…", null, false, -1L)), null)
-            return
+        if (old != null) {
+            old.stopForRoomSwitch()
+            session = null
+            Thread({
+                old.awaitStopped()
+                activeSessions.remove(old)
+            }, "simulsub-room-cleanup").start()
         }
-        roomRestartInProgress = true
-        old.stopForRoomSwitch()
-        Thread({
-            old.awaitStopped()
-            main.post {
-                if (session === old) session = null
-                roomRestartInProgress = false
-                if (projection != null && roomActive) startCaptionSession()
-                else overlay?.setLines(listOf(CaptionOverlayView.Line("等待进入直播间…", null, false, -1L)), null)
-            }
-        }, "simulsub-room-reset").start()
+        if (projection != null && roomActive) startCaptionSession()
     }
 
     /** Strong reference: SharedPreferences only keeps listeners weakly. */
@@ -532,9 +573,18 @@ class CaptionService : Service(), SessionHost {
         // finishes, waits for the pipeline workers and releases everything itself.
         pendingRoomLeave?.let(main::removeCallbacks)
         pendingRoomLeave = null
-        session?.stop()
+        val stoppingSessions = activeSessions.toList()
+        stoppingSessions.forEach { it.stop() }
         session = null
         synchronized(audioCaptureLock) { audioCapture?.stop(); audioCapture = null }
+        Thread({
+            stoppingSessions.forEach { runCatching { it.awaitStopped() } }
+            activeSessions.clear()
+            synchronized(modelLock) {
+                sharedModels?.destroy()
+                sharedModels = null
+            }
+        }, "simulsub-service-cleanup").start()
         runCatching { unregisterReceiver(screenOn) }
         running = false; paused = false; ended = false
         projection?.stop()
