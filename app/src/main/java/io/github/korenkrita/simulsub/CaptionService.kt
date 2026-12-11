@@ -100,6 +100,7 @@ class CaptionService : Service(), SessionHost {
         running = true
         showOverlay()
         if (liveAlreadyVisible) {
+            if (!prefs.autoVideoCapture) manualFallbackIdentity = ContentIdentity("manual", "manual-after-live")
             contentSessions.activate(ContentMode.LIVE, ContentIdentity("com.ss.android.ugc.aweme", "live-room"))
         } else if (prefs.autoVideoCapture) {
             // NONE is intentional: no transcript or audio is buffered before media playback starts.
@@ -553,6 +554,7 @@ class CaptionService : Service(), SessionHost {
 
     private var lastMediaIdentity: ContentIdentity? = null
     private var lastMediaTitle: String = ""
+    private var manualFallbackIdentity: ContentIdentity? = null
 
     private fun handleMediaSessionEvent(intent: Intent) {
         if (!running) return
@@ -605,6 +607,12 @@ class CaptionService : Service(), SessionHost {
                     roomActive = false
                     audioCapture?.resetForRoomChange(active = false)
                     restartCaptionSession()
+                    if (!prefs.autoVideoCapture) {
+                        manualFallbackIdentity?.let { identity ->
+                            manualFallbackIdentity = null
+                            activateVideoContent(identity, automatic = false)
+                        }
+                    }
                 }
             }
             pendingRoomLeave = leave
@@ -616,6 +624,8 @@ class CaptionService : Service(), SessionHost {
             if (now - lastForcedRoomResetAt < FORCE_ROOM_DEDUPE_MS) return
             lastForcedRoomResetAt = now
         }
+        if (contentSessions.current().mode == ContentMode.VIDEO_MANUAL)
+            manualFallbackIdentity = contentSessions.current().identity
         val changed = contentSessions.activate(
             ContentMode.LIVE,
             ContentIdentity("com.ss.android.ugc.aweme", "live-room"),
