@@ -72,6 +72,11 @@ jobs:
           BADGING="$("$BUILD_TOOLS/aapt" dump badging "$OUT")"
           echo "$BADGING" | grep -Eq "^package: name='io.github.korenkrita.simulsub' versionCode='31' versionName='1.1.1'"
           unzip -l "$OUT" | grep -F "assets/xposed_init"
+          MANIFEST_XML="$("$BUILD_TOOLS/aapt" dump xmltree "$OUT" AndroidManifest.xml)"
+          echo "$MANIFEST_XML" | grep -F "xposedmodule"
+          echo "$MANIFEST_XML" | grep -F "xposeddescription"
+          echo "$MANIFEST_XML" | grep -F "xposedminversion"
+          echo "$MANIFEST_XML" | grep -F "io.github.korenkrita.simulsub.hook.TikTokHook"
       - name: Upload integrated APK
         uses: actions/upload-artifact@v4
         with:
