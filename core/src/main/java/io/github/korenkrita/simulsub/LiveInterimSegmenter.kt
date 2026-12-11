@@ -135,17 +135,43 @@ class LiveInterimSegmenter(
 
     private fun stripPrefix(snapshot: String, prefix: String): String {
         if (snapshot.isEmpty() || prefix.isEmpty()) return snapshot
-        val normalizedPrefix = prefix.lowercase().filter { it.isLetterOrDigit() }
-        val normalizedSnapshot = snapshot.lowercase().filter { it.isLetterOrDigit() }
-        if (normalizedPrefix.isEmpty()) return snapshot
-        if (!normalizedSnapshot.startsWith(normalizedPrefix)) return snapshot
 
-        var consumed = 0
-        var count = 0
-        while (consumed < snapshot.length && count < normalizedPrefix.length) {
-            if (snapshot[consumed].isLetterOrDigit()) count++
-            consumed++
+        fun normalizedEnds(value: String): Pair<String, List<Int>> {
+            val normalized = StringBuilder()
+            val ends = ArrayList<Int>()
+            var offset = 0
+            while (offset < value.length) {
+                val cp = value.codePointAt(offset)
+                val end = offset + Character.charCount(cp)
+                if (Character.isLetterOrDigit(cp)) {
+                    normalized.appendCodePoint(Character.toLowerCase(cp))
+                    ends += end
+                }
+                offset = end
+            }
+            return normalized.toString() to ends
         }
+
+        val (normalizedPrefix, _) = normalizedEnds(prefix)
+        val (normalizedSnapshot, snapshotEnds) = normalizedEnds(snapshot)
+        if (normalizedPrefix.isEmpty() || normalizedSnapshot.isEmpty()) return snapshot
+
+        // Gemini may switch from a cumulative interim to a final delta that starts with only
+        // the tail of the already committed text. Remove that overlap too, not just the whole
+        // committed prefix. Require six letters/digits to avoid eating ordinary short repeats.
+        val maxOverlap = minOf(normalizedPrefix.length, normalizedSnapshot.length)
+        var overlap = maxOverlap
+        while (overlap >= MIN_OVERLAP_CHARS &&
+            normalizedPrefix.regionMatches(normalizedPrefix.length - overlap, normalizedSnapshot, 0, overlap).not()) {
+            overlap--
+        }
+        if (overlap < MIN_OVERLAP_CHARS) return snapshot
+
+        val consumed = snapshotEnds[overlap - 1]
         return snapshot.substring(consumed).trim().trimStart { !it.isLetterOrDigit() }
+    }
+
+    companion object {
+        private const val MIN_OVERLAP_CHARS = 6
     }
 }
