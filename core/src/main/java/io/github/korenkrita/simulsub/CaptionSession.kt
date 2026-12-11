@@ -674,7 +674,9 @@ class CaptionSession(private val host: SessionHost) {
                                 if (pendingLiveSince == 0L) pendingLiveSince = monoMs()
                             }
                             if (pendingLiveFinal.isNotBlank()) {
-                                scheduleLiveFinalFlush()
+                                // turnComplete is Gemini's authoritative utterance boundary. Commit now instead
+                                // of waiting for the join timer, which could split a short tail into word captions.
+                                flushLiveFinal("turn_complete")
                             } else {
                                 // A completed cloud turn with no usable text is an empty-result fallback:
                                 // replay the bounded local VAD cache through the original offline ASR queue.
@@ -941,7 +943,7 @@ class CaptionSession(private val host: SessionHost) {
 
     companion object {
         /** Join incomplete cloud transcript fragments briefly across Gemini turn boundaries. */
-        private const val LIVE_FRAGMENT_JOIN_MS = 850L
+        private const val LIVE_FRAGMENT_JOIN_MS = 3_000L
         /**
          * Settings a running session takes from the next sentence. BYOK changes as one: "保存" writes its fields and
          * then bumps byokSaved, so a half-saved address or model never becomes a setup. jevKey:* is matched apart.
