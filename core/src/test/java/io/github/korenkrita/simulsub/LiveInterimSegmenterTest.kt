@@ -1,0 +1,61 @@
+package io.github.korenkrita.simulsub
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LiveInterimSegmenterTest {
+    @Test
+    fun aStableSentenceBoundaryIsCommittedWithoutWaitingForTheTimeLimit() {
+        val segmenter = LiveInterimSegmenter()
+        val first = "主播这句话已经说完。"
+        assertNull(segmenter.offer(first, 1_000L))
+
+        val cut = segmenter.offer(first + "后面还有新的内容", 1_000L)
+        assertEquals(first, cut?.text)
+        assertEquals("后面还有新的内容", cut?.remainder)
+
+        segmenter.commit(cut!!.text)
+        assertEquals("后面还有新的内容继续", segmenter.stripCommitted(first + "后面还有新的内容继续"))
+    }
+
+    @Test
+    fun continuousSpeechCutsAStablePrefixAfterThreeSeconds() {
+        val segmenter = LiveInterimSegmenter()
+        val first = "这是一段连续说话的主播内容需要及时切分翻译不要一直等到主播停下来"
+        assertNull(segmenter.offer(first, 2_900L))
+
+        val cut = segmenter.offer(first + "后面又继续说了一些新的内容", 3_000L)
+        assertTrue(cut?.text.orEmpty().length in 25..30)
+        assertTrue(cut?.remainder.orEmpty().isNotEmpty())
+    }
+
+    @Test
+    fun fiveSecondFallbackCommitsEvenAStableShortTail() {
+        val segmenter = LiveInterimSegmenter()
+        assertNull(segmenter.offer("短句", 4_900L))
+
+        val cut = segmenter.offer("短句", 5_000L)
+        assertEquals("短句", cut?.text)
+        assertEquals("", cut?.remainder)
+    }
+
+    @Test
+    fun changedWordsAreNotCommittedUntilTheyBecomeStable() {
+        val segmenter = LiveInterimSegmenter()
+        assertNull(segmenter.offer("这是旧的识别结果还没有稳定", 3_500L))
+        assertNull(segmenter.offer("这是新的识别结果还没有稳定", 3_500L))
+    }
+
+    @Test
+    fun resetStartsANewIndependentTurn() {
+        val segmenter = LiveInterimSegmenter()
+        val first = "这是一个已经完整识别的句子。"
+        segmenter.offer(first, 1_000L)
+        val cut = segmenter.offer(first + "更多内容", 1_000L)!!
+        segmenter.commit(cut.text)
+        segmenter.reset()
+        assertEquals("这是一个已经完整识别的句子。", segmenter.stripCommitted(first))
+    }
+}
