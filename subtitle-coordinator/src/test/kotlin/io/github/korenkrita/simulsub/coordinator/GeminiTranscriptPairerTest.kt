@@ -1,6 +1,7 @@
 package io.github.korenkrita.simulsub.coordinator
 
 import io.github.korenkrita.simulsub.domain.MediaKey
+import io.github.korenkrita.simulsub.domain.SegmentId
 import io.github.korenkrita.simulsub.domain.SegmentStatus
 import io.github.korenkrita.simulsub.domain.SessionId
 import io.github.korenkrita.simulsub.domain.SessionToken
