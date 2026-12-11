@@ -60,6 +60,16 @@ class LiveInterimSegmenter(
     @Synchronized
     fun stripCommitted(text: String): String = stripPrefix(text.trim(), committedPrefix)
 
+    /** A final delta shorter than the synthetic prefix can be a duplicate confirmation, not new speech. */
+    @Synchronized
+    fun stripRepeatedFinal(text: String): String {
+        val snapshot = text.trim()
+        val normalizedPrefix = committedPrefix.lowercase().filter { it.isLetterOrDigit() }
+        val normalizedSnapshot = snapshot.lowercase().filter { it.isLetterOrDigit() }
+        if (normalizedSnapshot.isNotEmpty() && normalizedPrefix.startsWith(normalizedSnapshot)) return ""
+        return stripPrefix(snapshot, committedPrefix)
+    }
+
     @Synchronized
     fun reset() {
         previousSnapshot = ""
@@ -125,8 +135,6 @@ class LiveInterimSegmenter(
         val normalizedPrefix = prefix.lowercase().filter { it.isLetterOrDigit() }
         val normalizedSnapshot = snapshot.lowercase().filter { it.isLetterOrDigit() }
         if (normalizedPrefix.isEmpty()) return snapshot
-        // A shorter repeated final can arrive after an interim prefix was already committed.
-        if (normalizedPrefix.startsWith(normalizedSnapshot)) return ""
         if (!normalizedSnapshot.startsWith(normalizedPrefix)) return snapshot
 
         var consumed = 0
