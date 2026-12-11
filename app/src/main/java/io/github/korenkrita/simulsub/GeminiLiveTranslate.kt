@@ -12,7 +12,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -37,16 +36,12 @@ class GeminiLiveTranslate(
     @Volatile private var ready = false
     @Volatile private var connectedAt = 0L
     private var reconnectAttempts = 0
-    @Volatile private var setupTimeout: ScheduledFuture<*>? = null
     private var inputText = ""
     private var outputText = ""
 
     override fun start() {
         require(apiKey.isNotBlank()) { "请先填写 Gemini API Key" }
-        if (running.compareAndSet(false, true)) {
-            listener.onStatus("正在连接 Gemini 4 Live Translate…")
-            connect()
-        }
+        if (running.compareAndSet(false, true)) connect()
     }
 
     override fun sendAudio(frame: FloatArray) {
@@ -91,13 +86,6 @@ class GeminiLiveTranslate(
                 if (!running.get()) { webSocket.close(1000, "stopped"); return }
                 socket = webSocket
                 connectedAt = System.currentTimeMillis()
-                setupTimeout?.cancel(false)
-                setupTimeout = scheduler.schedule({
-                    if (running.get() && socket === webSocket && !ready) {
-                        diagnostic("setup_timeout")
-                        reconnect("setup timeout")
-                    }
-                }, SETUP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 val setup = JSONObject().put("setup", JSONObject()
                     .put("model", MODEL)
                     .put("inputAudioTranscription", JSONObject())
@@ -119,8 +107,6 @@ class GeminiLiveTranslate(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (socket === webSocket && running.get()) {
                     ready = false
-                    setupTimeout?.cancel(false)
-                    setupTimeout = null
                     socket = null
                     flushAsFinal()
                     scheduleReconnect("socket closed: $code")
@@ -130,14 +116,11 @@ class GeminiLiveTranslate(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (socket === webSocket && running.get()) {
                     ready = false
-                    setupTimeout?.cancel(false)
-                    setupTimeout = null
                     socket = null
-                    val httpCode = response?.code ?: -1
-                    diagnostic("socket_failure code=$httpCode type=${t.javaClass.simpleName}")
+                    diagnostic("socket_failure code=${response?.code ?: -1} type=${t.javaClass.simpleName}")
                     flushAsFinal()
-                    if (httpCode in 400..499 && httpCode != 429) {
-                        listener.onError("Gemini Live Translate 连接错误 $httpCode")
+                    if (response?.code in 400..499 && response?.code != 429) {
+                        listener.onError("Gemini Live Translate 连接错误 ${response?.code}")
                     } else {
                         scheduleReconnect("network failure")
                     }
@@ -153,8 +136,6 @@ class GeminiLiveTranslate(
             val root = JSONObject(raw)
             root.optJSONObject("error")?.let { error ->
                 val code = error.optInt("code", -1)
-                setupTimeout?.cancel(false)
-                setupTimeout = null
                 diagnostic("api_error code=$code")
                 if (code in 400..499 && code != 429) {
                     socket = null
@@ -167,8 +148,6 @@ class GeminiLiveTranslate(
                 return
             }
             if (root.has("setupComplete")) {
-                setupTimeout?.cancel(false)
-                setupTimeout = null
                 reconnectAttempts = 0
                 synchronized(audioLock) {
                     ready = true
@@ -190,23 +169,16 @@ class GeminiLiveTranslate(
                 reconnect("server goAway")
                 return
             }
-            // Transcription payloads are normally nested in serverContent; accept the dedicated
-            // top-level transcription message shape too, so a protocol variant cannot silently drop text.
-            val content = root.optJSONObject("serverContent")
-            val inputPayload = content?.optJSONObject("inputTranscription")
-                ?: root.optJSONObject("inputTranscription")
-            val outputPayload = content?.optJSONObject("outputTranscription")
-                ?: root.optJSONObject("outputTranscription")
-            val input = inputPayload?.optString("text").orEmpty()
-            val output = outputPayload?.optString("text").orEmpty()
+            val content = root.optJSONObject("serverContent") ?: return
+            val input = content.optJSONObject("inputTranscription")?.optString("text").orEmpty()
+            val output = content.optJSONObject("outputTranscription")?.optString("text").orEmpty()
             if (input.isNotBlank()) inputText = mergeTranscript(inputText, input)
             if (output.isNotBlank()) outputText = mergeTranscript(outputText, output)
-            val turnComplete = content?.optBoolean("turnComplete", false)
-                ?: root.optBoolean("turnComplete", false)
             if (inputText.isNotBlank() && outputText.isNotBlank()) {
-                listener.onTranslated(inputText, outputText, turnComplete)
+                val complete = content.optBoolean("turnComplete")
+                listener.onTranslated(inputText, outputText, complete)
             }
-            if (turnComplete) {
+            if (content.optBoolean("turnComplete")) {
                 inputText = ""
                 outputText = ""
                 listener.onTurnComplete()
@@ -236,7 +208,7 @@ class GeminiLiveTranslate(
         return current + (if (needsSpace) " " else "") + next
     }
 
-    @Synchronized private fun flushAsFinal() {
+    private fun flushAsFinal() {
         val source = inputText.trim()
         val target = outputText.trim()
         if (source.isNotEmpty() && target.isNotEmpty()) listener.onTranslated(source, target, true)
@@ -245,14 +217,9 @@ class GeminiLiveTranslate(
         listener.onTurnComplete()
     }
 
-    @Synchronized private fun reconnect(reason: String) {
+    private fun reconnect(reason: String) {
         if (!running.get()) return
         ready = false
-        setupTimeout?.cancel(false)
-        setupTimeout = null
-        // Preserve the last paired text before replacing a connection. The next socket starts
-        // with a clean turn so old-language fragments cannot leak into the new stream.
-        flushAsFinal()
         val old = socket
         socket = null
         old?.close(1011, reason.take(100))
@@ -276,8 +243,6 @@ class GeminiLiveTranslate(
     @Synchronized override fun close() {
         if (!running.compareAndSet(true, false)) return
         ready = false
-        setupTimeout?.cancel(false)
-        setupTimeout = null
         val old = socket
         socket = null
         old?.close(1000, "client stopped")
@@ -297,7 +262,6 @@ class GeminiLiveTranslate(
         private const val TAG = "SimulSubGemini4Translate"
         private const val MAX_SESSION_MS = 8 * 60_000L
         private const val MAX_BUFFERED_CHUNKS = 180
-        private const val SETUP_TIMEOUT_MS = 15_000L
         private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
     }
 }

@@ -780,8 +780,8 @@ class MainActivity : Activity() {
         var box = group(root, "LLM API")
         renderByok(box, running)
 
-        // -- Gemini Live cloud speech recognition (separate from text translation)
-        box = group(root, "Gemini 云端语音识别")
+        // -- Gemini 4 audio-native live translation
+        box = group(root, "Gemini 4 实时同传")
         val asrKey = prefs.geminiAsrKey
         box.addView(label(if (asrKey != null) "API Key：已保存（…${asrKey.takeLast(4)}）" else "API Key：尚未设置"))
         val asrKeyInput = android.widget.EditText(this).apply {
@@ -805,14 +805,14 @@ class MainActivity : Activity() {
                     !Jev.validKey(key) -> Toast.makeText(this@MainActivity, "API Key 格式不正确，请检查复制内容", Toast.LENGTH_LONG).show()
                     else -> {
                         prefs.geminiAsrKey = key
-                        Toast.makeText(this@MainActivity, if (running) "已保存，下次启动字幕时启用 Gemini 语音识别" else "Gemini 语音识别 Key 已加密保存", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@MainActivity, if (running) "已保存，下次启动字幕时启用 Gemini 4 实时同传" else "Gemini 4 API Key 已加密保存", Toast.LENGTH_LONG).show()
                         renderTranslate()
                     }
                 }
             }
         })
         box.addView(asrKeyRow)
-        box.addView(hint("设置后，Gemini Live 将作为主语音识别引擎，实时音频会发送到 Google；连接失败时自动回退到本地 ReazonSpeech。模型在云端运行，无需下载或额外打包模型文件。API Key 使用 Android Keystore 加密保存在本机，不写入诊断日志。"))
+        box.addView(hint("设置后使用 Gemini 4 Live Translate 直接完成多语种语音识别和中文实时翻译，自动识别说话语言；原文和译文直接进入字幕与历史记录，不再经过 Flash Lite 二次翻译。实时音频会发送到 Google，模型在云端运行，无需下载模型。网络中断时自动重连，不回退到日语本地识别。API Key 使用 Android Keystore 加密保存在本机，不写入诊断日志。"))
 
         box = group(root, "普通视频自动模式")
         switchRow(box, "自动识别正在播放的视频", "开启后会引导你授予通知访问和系统音频捕获授权。服务运行期间，符合条件的视频开始播放时自动开始识别翻译；切换到不同视频会清空当前字幕和会话历史，暂停同一视频不会清空。部分应用不提供媒体标题/媒体 ID，或禁止系统捕获音频时，无法自动识别或翻译。", prefs.autoVideoCapture) { enabled ->
