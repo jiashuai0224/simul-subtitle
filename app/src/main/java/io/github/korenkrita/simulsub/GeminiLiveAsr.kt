@@ -55,7 +55,10 @@ class GeminiLiveAsr(
     private val pendingAudio = java.util.ArrayDeque<ByteArray>()
 
     override fun start() {
-        require(apiKey.isNotBlank()) { "请先填写 Gemini API Key" }
+        if (apiKey.isBlank()) {
+            diagnostic("start_rejected", "reason=api_key_missing")
+            throw IllegalArgumentException("请先填写 Gemini API Key")
+        }
         if (running.compareAndSet(false, true)) {
             startupAt = System.currentTimeMillis()
             socketOpenedAt = 0L
@@ -64,7 +67,7 @@ class GeminiLiveAsr(
             audioChunksSent = 0L
             audioBytesSent = 0L
             setupSent = false
-            diagnostic("start", "model=$model keyPresent=true keyLength=${apiKey.trim().length}")
+            diagnostic("start", "model=$model keyPresent=true")
             connect()
         } else {
             diagnostic("start_ignored", "reason=already_running")
@@ -440,7 +443,11 @@ class GeminiLiveAsr(
     }
 
     private fun safeDiagnosticText(value: String?): String =
-        value.orEmpty().replace(Regex("[\\r\\n\\t]+"), " ").take(200)
+        value.orEmpty()
+            .replace(apiKey.trim(), "[REDACTED]")
+            .replace(Regex("(?i)(key=)[^&\\s]+"), "$1[REDACTED]")
+            .replace(Regex("[\\r\\n\\t]+"), " ")
+            .take(200)
 
     companion object {
         const val DEFAULT_MODEL = "models/gemini-3.5-transcribe-live"
