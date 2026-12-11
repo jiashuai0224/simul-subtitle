@@ -62,6 +62,7 @@ class CaptionService : Service(), SessionHost {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_MANUAL_VIDEO) { startManualVideoSession(); return START_NOT_STICKY }
         if (intent?.action == ACTION_MEDIA_SESSION) {
             handleMediaSessionEvent(intent)
             return START_NOT_STICKY
@@ -542,11 +543,12 @@ class CaptionService : Service(), SessionHost {
     private var lastMediaTitle: String = ""
 
     private fun handleMediaSessionEvent(intent: Intent) {
-        if (!prefs.autoVideoCapture || !running) return
+        if (!running) return
         if (contentSessions.current().mode == ContentMode.LIVE) return // TikTok LIVE Hook always wins.
         val playing = intent.getBooleanExtra(EXTRA_MEDIA_PLAYING, false)
         if (!playing) {
-            if (contentSessions.current().mode == ContentMode.VIDEO_AUTO) deactivateContent(ContentMode.VIDEO_AUTO)
+            if (prefs.autoVideoCapture && contentSessions.current().mode == ContentMode.VIDEO_AUTO)
+                deactivateContent(ContentMode.VIDEO_AUTO)
             return
         }
         val pkg = intent.getStringExtra(EXTRA_MEDIA_PACKAGE).orEmpty()
@@ -555,7 +557,19 @@ class CaptionService : Service(), SessionHost {
         val identity = ContentIdentity(pkg, mediaId)
         lastMediaIdentity = identity
         lastMediaTitle = intent.getStringExtra(EXTRA_MEDIA_TITLE).orEmpty()
-        activateVideoContent(identity, automatic = true)
+        if (prefs.autoVideoCapture) activateVideoContent(identity, automatic = true)
+        getSystemService(NotificationManager::class.java).notify(1, notification())
+    }
+
+    private fun startManualVideoSession() {
+        if (!running || projection == null) return
+        val identity = lastMediaIdentity
+        if (identity == null) {
+            Log.w(TAG, "Manual video start requested without a known active media session")
+            return
+        }
+        if (contentSessions.current().mode == ContentMode.LIVE) return
+        activateVideoContent(identity, automatic = false)
     }
 
     private fun handleRoomEvent(active: Boolean, forceNewRoom: Boolean) {
@@ -714,7 +728,7 @@ class CaptionService : Service(), SessionHost {
         /** flips the running session's pause */
         const val ACTION_PAUSE = "pause"
         private const val FORCE_ROOM_DEDUPE_MS = 350L
-        const val ACTION_MEDIA_SESSION = "io.github.korenkrita.simulsub.action.MEDIA_SESSION"
+        const val ACTION_MANUAL_VIDEO = "manual_video"\n        const val ACTION_MEDIA_SESSION = "io.github.korenkrita.simulsub.action.MEDIA_SESSION"
         const val EXTRA_MEDIA_PACKAGE = "media_package"
         const val EXTRA_MEDIA_ID = "media_id"
         const val EXTRA_MEDIA_TITLE = "media_title"
