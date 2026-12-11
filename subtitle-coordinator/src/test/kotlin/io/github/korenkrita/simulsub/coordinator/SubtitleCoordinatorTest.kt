@@ -8,6 +8,7 @@ import io.github.korenkrita.simulsub.domain.SegmentId
 import io.github.korenkrita.simulsub.domain.SegmentStatus
 import io.github.korenkrita.simulsub.domain.SessionId
 import io.github.korenkrita.simulsub.domain.SessionToken
+import io.github.korenkrita.simulsub.domain.SubtitleSegment
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -79,7 +80,7 @@ class SubtitleCoordinatorTest {
     @Test fun activateRestoresCommittedHistoryWithTheNewSessionToken() {
         val c = SubtitleCoordinator()
         val previous = token(1)
-        val current = token(2)
+        val current = SessionToken(SessionId("s2"), 2, MediaKey("media-1"))
         val historical = SubtitleSegment(
             id = SegmentId("segment-4"),
             token = previous,
