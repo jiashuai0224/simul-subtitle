@@ -47,6 +47,7 @@ class HookPcmSocketServer(
 
     override fun setAcceptingAudio(active: Boolean) {
         receiver.setAcceptingAudio(active)
+        if (!active) runCatching { client?.close() }
     }
 
     override fun latestCaptureTimestampMs(): Long = receiver.latestCaptureTimestampMs()
