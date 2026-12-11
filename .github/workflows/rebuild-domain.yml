@@ -1,4 +1,4 @@
-name: Rebuild architecture tests v12
+name: Rebuild architecture tests v13
 
 on:
   push:
@@ -37,20 +37,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Locate Android SDK manager
-        run: |
-          SDKMANAGER="$(find "$ANDROID_HOME" -type f -name sdkmanager -print -quit)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found under $ANDROID_HOME"
-            find "$ANDROID_HOME/cmdline-tools" -maxdepth 4 -type f -print || true
-            exit 1
-          fi
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-      - name: Accept Android SDK licenses
-        run: |
-          yes | "$SDKMANAGER" --licenses
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
       - name: Install Android 35 SDK
-        run: |
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Compile new Android storage module
         run: ./gradlew --no-daemon :storage-android:compileDebugKotlin
