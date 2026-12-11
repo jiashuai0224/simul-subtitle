@@ -178,6 +178,41 @@ class PipelineTest {
         assertEquals(listOf(1L, 2L, 3L, 4L, 5L), out.filter { it.isFinal }.map { it.segmentId })
     }
 
+    @Test
+    fun finalsWaitingMoreThanFiveSecondsAreDroppedWithoutRetry() {
+        val now = java.util.concurrent.atomic.AtomicLong(1_000L)
+        val mt = GateMt()
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val events = Collections.synchronizedList(ArrayList<Map<String, Any?>>())
+        val firstDone = CountDownLatch(1)
+        val expired = CountDownLatch(1)
+        val p = Pipeline(FakeAsr(), mt, {
+            out.add(it)
+            if (it.segmentId == 1L && it.isFinal) firstDone.countDown()
+        }, log = {
+            events.add(it)
+            if (it["ev"] == "mt_queue_expired") expired.countDown()
+        }, judgeEnds = false, clock = { now.get() }, maxMtQueueWaitMs = 5_000L)
+        p.start()
+        assertTrue(p.submitRecognizedText("first final segment", true, 1, 1, 1_000L, 1_000L))
+        assertTrue("first translation did not start", mt.entered.await(2, TimeUnit.SECONDS))
+        assertTrue(p.submitRecognizedText("second final segment", true, 2, 1, 1_000L, 1_000L))
+
+        // The first request is already in flight; only the second, still queued, should expire.
+        now.set(6_001L)
+        mt.gate.countDown()
+        assertTrue("first final was not delivered", firstDone.await(2, TimeUnit.SECONDS))
+        assertTrue("queued final was not expired", expired.await(2, TimeUnit.SECONDS))
+        p.stop(); p.awaitStopped()
+
+        assertEquals(listOf(1L), out.filter { it.isFinal }.map { it.segmentId })
+        assertEquals(listOf("first final segment"), mt.order)
+        assertTrue(events.any {
+            it["ev"] == "mt_queue_expired" && it["seg"] == 2L &&
+                (it["queue_wait_ms"] as? Long ?: 0L) > 5_000L
+        })
+    }
+
     /** Drafts every 700 ms, MT takes 900 ms: a draft must still reach the screen while the speaker talks. */
     @Test
     fun slowMtStillShowsDraftsBeforeTheFinal() {
