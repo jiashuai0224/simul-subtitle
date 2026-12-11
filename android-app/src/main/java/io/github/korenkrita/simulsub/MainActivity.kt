@@ -53,6 +53,12 @@ class MainActivity : ComponentActivity() {
         if (granted) requestProjection() else status.text = "需要通知权限来保持前台服务运行"
     }
 
+    private val audioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) beginStartFlow() else status.text = "需要录音权限以启用系统播放音频采集"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
@@ -140,6 +146,10 @@ class MainActivity : ComponentActivity() {
             waitingForSettings = true
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             status.text = "请允许 SimulSub 读取活动媒体会话"
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
         if (Build.VERSION.SDK_INT >= 33 &&
