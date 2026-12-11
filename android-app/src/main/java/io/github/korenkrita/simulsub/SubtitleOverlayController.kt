@@ -59,8 +59,8 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
             isVerticalScrollBarEnabled = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             addView(text, ScrollView.LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                LayoutParams.WRAP_CONTENT
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
             ))
             setOnScrollChangeListener { view, _, scrollY, _, _ ->
                 val child = (view as ScrollView).getChildAt(0)
