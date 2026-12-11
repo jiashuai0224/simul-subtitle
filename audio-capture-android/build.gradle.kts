@@ -14,4 +14,5 @@ android {
 }
 dependencies {
     implementation(project(":domain"))
+    implementation(project(":media-session"))
 }
