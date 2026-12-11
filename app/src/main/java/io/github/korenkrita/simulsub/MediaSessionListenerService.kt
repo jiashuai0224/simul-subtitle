@@ -1,0 +1,88 @@
+package io.github.korenkrita.simulsub
+
+import android.app.Notification
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.content.ComponentName
+import android.content.Intent
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.PlaybackState
+import android.media.session.MediaSessionManager
+import android.os.Build
+import android.util.Log
+
+/**
+ * Observes Android media sessions. It does not capture audio and does not grant capture permission;
+ * it only reports playback identity/state to the already-authorized CaptionService.
+ */
+class MediaSessionListenerService : NotificationListenerService() {
+    private val seen = mutableMapOf<String, String>()
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        publishActiveSessions()
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        publishActiveSessions()
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        publishActiveSessions()
+    }
+
+    private fun publishActiveSessions() {
+        if (!Prefs(this).autoVideoCapture) return
+        val manager = getSystemService(MediaSessionManager::class.java) ?: return
+        val controllers = try {
+            manager.getActiveSessions(ComponentName(this, MediaSessionListenerService::class.java))
+        } catch (t: Throwable) {
+            Log.w(TAG, "Cannot inspect active media sessions; notification access may be disabled", t)
+            return
+        }
+        val active = controllers.mapNotNull(::snapshot)
+            .filter { it.state == PlaybackState.STATE_PLAYING }
+            .filterNot { it.packageName == packageName }
+            .maxByOrNull { it.updatedAt }
+        if (active != null) send(active)
+        else sendStopped()
+    }
+
+    private fun snapshot(controller: MediaController): MediaSnapshot? {
+        val metadata = controller.metadata
+        val state = controller.playbackState?.state ?: PlaybackState.STATE_NONE
+        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+        val mediaId = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID).orEmpty()
+        val identityPart = mediaId.ifBlank { title }
+        if (identityPart.isBlank()) return null
+        return MediaSnapshot(
+            packageName = controller.packageName,
+            mediaId = identityPart,
+            title = title,
+            state = state,
+            updatedAt = controller.playbackState?.lastPositionUpdateTime ?: 0L
+        )
+    }
+
+    private fun send(item: MediaSnapshot) {
+        val intent = Intent(CaptionService.ACTION_MEDIA_SESSION).setPackage(packageName)
+            .putExtra(CaptionService.EXTRA_MEDIA_PACKAGE, item.packageName)
+            .putExtra(CaptionService.EXTRA_MEDIA_ID, item.mediaId)
+            .putExtra(CaptionService.EXTRA_MEDIA_TITLE, item.title)
+            .putExtra(CaptionService.EXTRA_MEDIA_PLAYING, true)
+        sendBroadcast(intent)
+    }
+
+    private fun sendStopped() {
+        sendBroadcast(Intent(CaptionService.ACTION_MEDIA_SESSION).setPackage(packageName)
+            .putExtra(CaptionService.EXTRA_MEDIA_PLAYING, false))
+    }
+
+    private data class MediaSnapshot(
+        val packageName: String, val mediaId: String, val title: String,
+        val state: Int, val updatedAt: Long
+    )
+
+    companion object { private const val TAG = "SimulSubMediaSession" }
+}
