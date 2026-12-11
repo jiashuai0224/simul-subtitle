@@ -4,28 +4,79 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import io.github.korenkrita.simulsub.domain.CoordinatorSnapshot
 
-/** Minimal non-focusable overlay surface; presentation can evolve without changing subtitle logic. */
+/**
+ * Scrollable live/history overlay. The background is normally transparent so subtitles blend
+ * into the media; touching the panel briefly reveals its bounds without stealing playback focus.
+ */
 class SubtitleOverlayController(context: Context) : AutoCloseable {
     private val appContext = context.applicationContext
     private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private var view: TextView? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var root: LinearLayout? = null
+    private var scroll: ScrollView? = null
+    private var content: TextView? = null
+    private var pinnedToBottom = true
+    private var revealGeneration = 0
+
+    private val panelBackground = GradientDrawable().apply {
+        setColor(0x00000000)
+        cornerRadius = dp(10).toFloat()
+    }
 
     fun show() {
-        if (view != null) return
+        if (root != null) return
         val text = TextView(appContext).apply {
             setTextColor(Color.WHITE)
             textSize = 16f
+            setLineSpacing(dp(3).toFloat(), 1f)
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = GradientDrawable().apply {
-                setColor(0x99000000.toInt())
-                cornerRadius = dp(10).toFloat()
-            }
             text = "SimulSub 已就绪，等待媒体音频…"
+        }
+        val scroller = object : ScrollView(appContext) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val maxHeight = (resources.displayMetrics.heightPixels * 0.42f).toInt()
+                val limited = MeasureSpec.makeMeasureSpec(
+                    minOf(MeasureSpec.getSize(heightMeasureSpec), maxHeight),
+                    MeasureSpec.getMode(heightMeasureSpec)
+                )
+                super.onMeasure(widthMeasureSpec, limited)
+            }
+        }.apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(text, ScrollView.LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.WRAP_CONTENT
+            ))
+            setOnScrollChangeListener { view, _, scrollY, _, _ ->
+                val child = (view as ScrollView).getChildAt(0)
+                pinnedToBottom = child == null ||
+                    scrollY + view.height >= child.height - dp(24)
+            }
+        }
+        val panel = LinearLayout(appContext).apply {
+            orientation = LinearLayout.VERTICAL
+            background = panelBackground
+            addView(scroller, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) revealBackground()
+                false
+            }
         }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -39,16 +90,21 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
             y = dp(72)
             x = 0
         }
-        windowManager.addView(text, params)
-        view = text
+        windowManager.addView(panel, params)
+        root = panel
+        scroll = scroller
+        content = text
     }
 
     fun render(snapshot: CoordinatorSnapshot) {
-        val current = view ?: return
+        val current = content ?: return
+        val scroller = scroll ?: return
+        val shouldFollow = pinnedToBottom
         val lines = buildList {
-            snapshot.committedSegments.takeLast(5).forEach {
+            snapshot.committedSegments.takeLast(MAX_HISTORY_SEGMENTS).forEach {
                 add(it.sourceText)
                 add(it.translatedText)
+                add("")
             }
             snapshot.liveSegments.forEach {
                 add(it.sourceText)
@@ -56,16 +112,41 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
             }
         }
         current.post {
-            current.text = lines.joinToString("\n").ifBlank { "SimulSub 已就绪，等待媒体音频…" }
+            current.text = lines.joinToString("\n").trimEnd()
+                .ifBlank { "SimulSub 已就绪，等待媒体音频…" }
+            if (shouldFollow) scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
         }
     }
 
+    private fun revealBackground() {
+        val background = panelBackground
+        revealGeneration += 1
+        val generation = revealGeneration
+        background.setColor(0x99000000.toInt())
+        root?.invalidate()
+        handler.postDelayed({
+            if (generation == revealGeneration) {
+                background.setColor(0x00000000)
+                root?.invalidate()
+            }
+        }, REVEAL_DURATION_MS)
+    }
+
     override fun close() {
-        val current = view ?: return
+        revealGeneration += 1
+        handler.removeCallbacksAndMessages(null)
+        val current = root ?: return
         runCatching { windowManager.removeView(current) }
-        view = null
+        root = null
+        scroll = null
+        content = null
     }
 
     private fun dp(value: Int): Int =
         (value * appContext.resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val MAX_HISTORY_SEGMENTS = 200
+        private const val REVEAL_DURATION_MS = 1_800L
+    }
 }
