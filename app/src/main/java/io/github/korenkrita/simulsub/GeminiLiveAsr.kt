@@ -39,6 +39,13 @@ class GeminiLiveAsr(
     @Volatile private var reconnectPending = false
     private var reconnectAttempts = 0
     @Volatile private var setupTimeout: ScheduledFuture<*>? = null
+    @Volatile private var startupAt = 0L
+    @Volatile private var socketOpenedAt = 0L
+    @Volatile private var firstAudioSentAt = 0L
+    @Volatile private var firstTranscriptAt = 0L
+    @Volatile private var audioChunksSent = 0L
+    @Volatile private var audioBytesSent = 0L
+    @Volatile private var setupSent = false
     private val finalTracker = TranscriptDeltaTracker()
     /** Confirmed text already committed during this server turn; interim snapshots may repeat this prefix. */
     private var finalCommittedPrefix = ""
@@ -49,7 +56,19 @@ class GeminiLiveAsr(
 
     override fun start() {
         require(apiKey.isNotBlank()) { "请先填写 Gemini API Key" }
-        if (running.compareAndSet(false, true)) connect()
+        if (running.compareAndSet(false, true)) {
+            startupAt = System.currentTimeMillis()
+            socketOpenedAt = 0L
+            firstAudioSentAt = 0L
+            firstTranscriptAt = 0L
+            audioChunksSent = 0L
+            audioBytesSent = 0L
+            setupSent = false
+            diagnostic("start", "model=$model keyPresent=true keyLength=${apiKey.trim().length}")
+            connect()
+        } else {
+            diagnostic("start_ignored", "reason=already_running")
+        }
     }
 
     /** Called by the audio capture thread. Input is 16 kHz mono float PCM in [-1, 1]. */
@@ -97,25 +116,44 @@ class GeminiLiveAsr(
         val audio = JSONObject()
             .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
             .put("mimeType", "audio/pcm;rate=16000")
-        return ws.send(JSONObject().put("realtimeInput", JSONObject().put("audio", audio)).toString())
+        val accepted = ws.send(JSONObject().put("realtimeInput", JSONObject().put("audio", audio)).toString())
+        if (accepted) {
+            audioChunksSent++
+            audioBytesSent += bytes.size
+            if (firstAudioSentAt == 0L) {
+                firstAudioSentAt = System.currentTimeMillis()
+                diagnostic("first_audio_queued", "startupMs=${elapsed(startupAt)} bytes=${bytes.size}")
+            } else if (audioChunksSent % 100L == 0L) {
+                diagnostic("audio_progress", "chunks=$audioChunksSent bytes=$audioBytesSent")
+            }
+        } else {
+            diagnostic("audio_send_rejected", "chunks=$audioChunksSent bytes=${bytes.size}")
+        }
+        return accepted
     }
 
     private fun connect() {
         if (!running.get()) return
         ready = false
+        setupSent = false
+        diagnostic("connect_start", "attempt=$reconnectAttempts model=$model")
         listener.onStatus("正在连接 Gemini Live 语音识别…")
+        // Never log the request URL: the API key is carried in its query string.
         val request = Request.Builder().url(ENDPOINT + apiKey.trim()).build()
         val ws = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (!running.get()) { webSocket.close(1000, "stopped"); return }
                 socket = webSocket
                 connectedAt = System.currentTimeMillis()
+                socketOpenedAt = connectedAt
+                diagnostic("websocket_open", "httpCode=${response.code} protocol=${response.protocol} startupMs=${elapsed(startupAt)}")
                 setupTimeout?.cancel(false)
                 setupTimeout = scheduler.schedule({
                     val timedOut = synchronized(this@GeminiLiveAsr) {
                         running.get() && socket === webSocket && !ready
                     }
                     if (timedOut) {
+                        diagnostic("setup_timeout", "timeoutMs=$SETUP_TIMEOUT_MS socketOpenMs=${elapsed(socketOpenedAt)} audioChunks=$audioChunksSent")
                         listener.onStatus("Gemini Live 初始化超时，正在自动重连…")
                         webSocket.close(1011, "setup timeout")
                     }
@@ -136,7 +174,8 @@ class GeminiLiveAsr(
                     // Without an explicit TEXT response modality, some Live model configurations reject setup.
                     .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("TEXT")))
                     .put("realtimeInputConfig", JSONObject().put("automaticActivityDetection", activity))
-                webSocket.send(JSONObject().put("setup", setup).toString())
+                setupSent = webSocket.send(JSONObject().put("setup", setup).toString())
+                diagnostic("setup_sent", "accepted=$setupSent model=$model socketOpenMs=${elapsed(socketOpenedAt)}")
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) = handleMessage(webSocket, text)
@@ -152,6 +191,7 @@ class GeminiLiveAsr(
                     // hypothesis as a final before the next socket starts a fresh transcript turn.
                     listener.onTurnComplete()
                     synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
+                    diagnostic("websocket_closed", "code=$code reason=${reason.take(160)} setupSent=$setupSent audioChunks=$audioChunksSent")
                     scheduleReconnect("连接关闭：$code $reason")
                 }
             }
@@ -163,6 +203,11 @@ class GeminiLiveAsr(
                     setupTimeout = null
                     socket = null
                     val code = response?.code
+                    diagnostic(
+                        "websocket_failure",
+                        "exception=${t.javaClass.simpleName} message=${safeDiagnosticText(t.message)} httpCode=${code ?: "none"} httpMessage=${safeDiagnosticText(response?.message)} setupSent=$setupSent audioChunks=$audioChunksSent"
+                    )
+                    Log.w(TAG, "Gemini Live WebSocket failure", t)
                     if (code == null || isRetryableStatus(code)) {
                         // A transport/server interruption is not a reason to permanently abandon cloud ASR.
                         // Commit the visible hypothesis, retain unsent audio, and retry with backoff.
@@ -188,7 +233,10 @@ class GeminiLiveAsr(
             root.optJSONObject("error")?.let {
                 ready = false
                 val code = it.optInt("code", -1)
+                val status = it.optString("status", "")
                 val message = it.optString("message")
+                diagnostic("api_error", "code=$code status=${safeDiagnosticText(status)} message=${safeDiagnosticText(message)} setupSent=$setupSent")
+                Log.e(TAG, "Gemini Live API error code=$code status=$status message=${safeDiagnosticText(message)}")
                 if (isRetryableStatus(code)) {
                     reconnect("Gemini API HTTP $code")
                     listener.onStatus("Gemini 服务暂时不可用（$code），正在自动重连…")
@@ -199,6 +247,7 @@ class GeminiLiveAsr(
             }
             if (root.has("setupComplete")) {
                 setupTimeout?.cancel(false)
+                diagnostic("setup_complete", "startupMs=${elapsed(startupAt)} socketOpenMs=${elapsed(socketOpenedAt)} bufferedChunks=${pendingAudio.size}")
                 setupTimeout = null
                 reconnectAttempts = 0
                 var flushFailed = false
@@ -221,6 +270,7 @@ class GeminiLiveAsr(
                     reconnect("buffer flush failed")
                     return
                 }
+                diagnostic("asr_ready", "startupMs=${elapsed(startupAt)} audioChunksSent=$audioChunksSent audioBytesSent=$audioBytesSent")
                 listener.onStatus("Gemini Live 语音识别已就绪")
                 return
             }
@@ -230,12 +280,21 @@ class GeminiLiveAsr(
             }
             val content = root.optJSONObject("serverContent") ?: return
             val interim = content.optJSONObject("interimInputTranscription")?.optString("text").orEmpty().trim()
+            if (interim.isNotEmpty() && firstTranscriptAt == 0L) {
+                firstTranscriptAt = System.currentTimeMillis()
+                diagnostic("first_interim_transcript", "startupMs=${elapsed(startupAt)} sinceAudioMs=${elapsed(firstAudioSentAt)} chars=${interim.length}")
+            }
             if (interim.isNotEmpty()) lastInterimSnapshot = interim
             val final = content.optJSONObject("inputTranscription")?.optString("text").orEmpty().trim()
             var deliveredFinal = false
             if (final.isNotEmpty()) {
                 val delta = finalTracker.acceptFinal(final)
                 if (delta.isNotEmpty()) {
+                    if (firstTranscriptAt == 0L) {
+                        firstTranscriptAt = System.currentTimeMillis()
+                        diagnostic("first_final_transcript", "startupMs=${elapsed(startupAt)} sinceAudioMs=${elapsed(firstAudioSentAt)} chars=${delta.length}")
+                    }
+                    diagnostic("final_transcript", "chars=${delta.length} totalAudioChunks=$audioChunksSent")
                     finalCommittedPrefix = appendTranscript(finalCommittedPrefix, delta)
                     listener.onFinal(delta)
                     // A single server message can carry both a confirmed prefix and a newer interim tail.
@@ -254,7 +313,13 @@ class GeminiLiveAsr(
             }
             if (!deliveredFinal && interim.isNotEmpty()) {
                 val visible = stripCommittedPrefix(interim)
-                if (visible.isNotEmpty()) listener.onInterim(visible)
+                if (visible.isNotEmpty()) {
+                    if (firstTranscriptAt == 0L) {
+                        firstTranscriptAt = System.currentTimeMillis()
+                        diagnostic("first_interim_transcript", "startupMs=${elapsed(startupAt)} sinceAudioMs=${elapsed(firstAudioSentAt)} chars=${visible.length}")
+                    }
+                    listener.onInterim(visible)
+                }
             }
             if (content.optBoolean("turnComplete")) {
                 listener.onTurnComplete()
@@ -264,6 +329,7 @@ class GeminiLiveAsr(
                 listener.onInterim("")
             }
         } catch (t: Throwable) {
+            diagnostic("message_parse_error", "exception=${t.javaClass.simpleName} message=${safeDiagnosticText(t.message)}")
             Log.w(TAG, "Invalid Gemini Live message", t)
         }
     }
@@ -303,6 +369,7 @@ class GeminiLiveAsr(
 
     @Synchronized private fun reconnect(reason: String) {
         if (!running.get()) return
+        diagnostic("reconnect_requested", "reason=${safeDiagnosticText(reason)} attempts=$reconnectAttempts ready=$ready audioChunks=$audioChunksSent")
         ready = false
         setupTimeout?.cancel(false)
         setupTimeout = null
@@ -322,6 +389,7 @@ class GeminiLiveAsr(
     @Synchronized private fun scheduleReconnect(reason: String) {
         if (!running.get() || reconnectPending) return
         if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+            diagnostic("reconnect_exhausted", "reason=${safeDiagnosticText(reason)} attempts=$reconnectAttempts")
             listener.onError("Gemini Live 连续连接失败，已停止云端重试")
             return
         }
@@ -329,7 +397,7 @@ class GeminiLiveAsr(
         val attempt = reconnectAttempts.coerceAtMost(5)
         reconnectAttempts = (attempt + 1).coerceAtMost(5)
         val delayMs = minOf(1_500L * (1L shl attempt), 30_000L)
-        Log.i(TAG, "Scheduling Gemini reconnect in ${delayMs}ms ($reason)")
+        diagnostic("reconnect_scheduled", "delayMs=$delayMs attempt=$reconnectAttempts reason=${safeDiagnosticText(reason)}")
         scheduler.schedule({
             synchronized(this) { reconnectPending = false }
             if (running.get()) {
@@ -362,6 +430,17 @@ class GeminiLiveAsr(
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
     }
+
+    private fun elapsed(since: Long): Long =
+        if (since <= 0L) -1L else (System.currentTimeMillis() - since).coerceAtLeast(0L)
+
+    /** Structured diagnostics; deliberately excludes the API key, request URL and audio contents. */
+    private fun diagnostic(event: String, details: String) {
+        Log.i(TAG, "ASR_DIAG event=$event $details")
+    }
+
+    private fun safeDiagnosticText(value: String?): String =
+        value.orEmpty().replace(Regex("[\\r\\n\\t]+"), " ").take(200)
 
     companion object {
         const val DEFAULT_MODEL = "models/gemini-3.5-transcribe-live"
