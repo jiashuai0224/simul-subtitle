@@ -168,6 +168,7 @@ class MediaSessionController(
                     else {
                         activeEngine = null
                         engineReady = false
+                        terminalFailure = true
                         runCatching { engine.close() }
                         pendingAudio.clear()
                     }
