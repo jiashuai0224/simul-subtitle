@@ -10,7 +10,7 @@ enum class AudioSourceKind { ANDROID_PLAYBACK, LSPOSED_HOOK }
  */
 class CompositePcmAudioSource(
     private val playbackSource: PcmAudioSource,
-    private val hookSource: HookAudioCaptureAdapter,
+    private val hookSource: PcmAudioSource,
 ) : PcmAudioSource, PlaybackCaptureListener {
     @Volatile private var downstream: PlaybackCaptureListener? = null
     @Volatile private var selected = AudioSourceKind.ANDROID_PLAYBACK
