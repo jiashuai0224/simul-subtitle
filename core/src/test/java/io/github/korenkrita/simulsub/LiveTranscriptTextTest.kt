@@ -31,6 +31,7 @@ class LiveTranscriptTextTest {
         )
         // A three-letter overlap such as "and" is too short to be treated as proof of duplication.
         assertEquals("The mayor and", LiveTranscriptText.merge("The mayor", "and"))
+        assertEquals("The mayor, and", LiveTranscriptText.merge("The mayor,", "and"))
     }
 
     @Test fun keepsCjkSpacingNatural() {
