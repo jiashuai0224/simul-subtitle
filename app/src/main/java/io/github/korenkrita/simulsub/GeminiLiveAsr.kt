@@ -202,7 +202,7 @@ class GeminiLiveAsr(
                     socket = null
                     val code = response?.code
                     diagnostic("websocket_failure", "exception=${t.javaClass.simpleName} message=${safeDiagnosticText(t.message)} httpCode=${code ?: "none"} httpMessage=${safeDiagnosticText(response?.message)} setupSent=$setupSent audioChunks=$audioChunksSent")
-                    Log.w(TAG, "Gemini Live WebSocket failure", t)
+                    Log.w(TAG, "Gemini Live WebSocket failure: ${safeDiagnosticText(t.message)} (${t.javaClass.simpleName})")
                     if (code == null || isRetryableStatus(code)) {
                         // A transport/server interruption is not a reason to permanently abandon cloud ASR.
                         // Commit the visible hypothesis, retain unsent audio, and retry with backoff.
@@ -219,7 +219,7 @@ class GeminiLiveAsr(
                         listener.onTurnComplete()
                         synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
                         val suffix = " HTTP $code"
-                        listener.onError("Gemini 连接中断：${t.message ?: "网络错误"}$suffix")
+                        listener.onError("Gemini 连接中断：${safeDiagnosticText(t.message).ifBlank { "网络错误" }}$suffix")
                     }
                 }
             }
@@ -237,7 +237,7 @@ class GeminiLiveAsr(
                 val message = it.optString("message")
                 val status = it.optString("status", "")
                 diagnostic("api_error", "code=$code status=${safeDiagnosticText(status)} message=${safeDiagnosticText(message)} setupSent=$setupSent")
-                Log.e(TAG, "Gemini Live API error code=$code status=$status message=${safeDiagnosticText(message)}")
+                Log.e(TAG, "Gemini Live API error code=$code status=${safeDiagnosticText(status)} message=${safeDiagnosticText(message)}")
                 if (isRetryableStatus(code)) {
                     reconnect("Gemini API HTTP $code")
                     listener.onStatus("Gemini 服务暂时不可用（$code），正在自动重连…")
@@ -246,7 +246,7 @@ class GeminiLiveAsr(
                     flushPendingFinal()
                     listener.onTurnComplete()
                     resetTranscriptState()
-                    listener.onError("Gemini API 错误 $code：$message")
+                    listener.onError("Gemini API 错误 $code：${safeDiagnosticText(message)}")
                 }
                 return
             }
@@ -342,7 +342,7 @@ class GeminiLiveAsr(
             }
         } catch (t: Throwable) {
             diagnostic("message_parse_error", "exception=${t.javaClass.simpleName} message=${safeDiagnosticText(t.message)}")
-            Log.w(TAG, "Invalid Gemini Live message", t)
+            Log.w(TAG, "Invalid Gemini Live message: ${safeDiagnosticText(t.message)} (${t.javaClass.simpleName})")
         }
     }
 
@@ -457,10 +457,19 @@ class GeminiLiveAsr(
         Log.i(TAG, "ASR_DIAG event=$event $details")
     }
 
-    private fun safeDiagnosticText(value: String?): String =
-        value.orEmpty().replace(apiKey.trim(), "[REDACTED]")
-            .replace(Regex("(?i)(key=)[^&\\s]+"), "$1[REDACTED]")
-            .replace(Regex("[\\r\\n\\t]+"), " ").take(200)
+    private fun safeDiagnosticText(value: String?): String {
+        var safe = value.orEmpty()
+        val secret = apiKey.trim()
+        if (secret.isNotEmpty()) safe = safe.replace(secret, "[REDACTED]")
+        return safe
+            .replace(Regex("(?i)([?&](?:key|api[_-]?key|access[_-]?token|token)=)[^&\\s]+"), "$1[REDACTED]")
+            .replace(Regex("(?i)(authorization\\s*[:=]\\s*(?:bearer\\s+)?)[^\\s,;]+"), "$1[REDACTED]")
+            .replace(Regex("(?i)(api[_-]?key|access[_-]?token|token|secret|password)\\s*[:=]\\s*[^\\s,;]+"), "$1=[REDACTED]")
+            .replace(Regex("AIza[0-9A-Za-z_-]{20,}"), "[API KEY REDACTED]")
+            .replace(Regex("https?://[^\\s\\\"']+", RegexOption.IGNORE_CASE), "[URL REDACTED]")
+            .replace(Regex("[\\r\\n\\t]+"), " ")
+            .take(200)
+    }
 
     companion object {
         const val DEFAULT_MODEL = "models/gemini-3.5-transcribe-live"
