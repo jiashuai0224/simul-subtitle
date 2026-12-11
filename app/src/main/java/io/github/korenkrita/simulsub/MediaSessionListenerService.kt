@@ -22,6 +22,7 @@ class MediaSessionListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        instance = this
         publishActiveSessions()
     }
 
@@ -67,7 +68,14 @@ class MediaSessionListenerService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         callbacks.clear()
+        if (instance === this) instance = null
         super.onListenerDisconnected()
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        callbacks.clear()
+        super.onDestroy()
     }
 
     private fun snapshot(controller: MediaController): MediaSnapshot? {
@@ -109,5 +117,9 @@ class MediaSessionListenerService : NotificationListenerService() {
         val state: Int, val updatedAt: Long
     )
 
-    companion object { private const val TAG = "SimulSubMediaSession" }
+    companion object {
+        private const val TAG = "SimulSubMediaSession"
+        @Volatile private var instance: MediaSessionListenerService? = null
+        fun refreshIfConnected() { instance?.publishActiveSessions() }
+    }
 }
