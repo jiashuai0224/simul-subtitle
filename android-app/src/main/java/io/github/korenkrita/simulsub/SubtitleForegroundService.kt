@@ -173,7 +173,8 @@ class SubtitleForegroundService : Service() {
             }
             lastMediaKey = current.mediaKey
             mediaPrefs.edit().putString(PREF_LAST_MEDIA_KEY, current.mediaKey.value).apply()
-            applyEffects(pairer?.activate(current).orEmpty())
+            val restored = repository.loadMediaHistory(current.mediaKey)
+            applyEffects(pairer?.activate(current, restored).orEmpty())
         }
 
         override fun onEngineEvent(event: GeminiLiveEvent) {
