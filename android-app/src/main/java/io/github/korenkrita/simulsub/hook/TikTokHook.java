@@ -2,6 +2,7 @@ package io.github.korenkrita.simulsub.hook;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.media.AudioTrack;
 import android.content.Context;
 import android.content.Intent;
 import java.util.HashSet;
@@ -26,6 +27,8 @@ public final class TikTokHook implements IXposedHookLoadPackage {
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
         if (!TIKTOK.equals(lp.packageName)) return;
         XposedBridge.log(TAG + "loaded in " + lp.processName);
+        HookPcmSocketClient.start();
+        hookAudioTrackWrites();
         hookActivityLifecycle();
         hookLiveFragment(lp.classLoader, LIVE_FRAGMENT, new String[] {
             "onResume", "onPause", "onReveal", "onConceal", "startRoom", "endRoom",
@@ -35,6 +38,44 @@ public final class TikTokHook implements IXposedHookLoadPackage {
             "onResume", "onPause", "setup", "startRoom", "endRoom",
             "enterRoom", "onRoomEnter", "onRoomStart", "onRoomChanged"
         });
+    }
+
+
+    /**
+     * Capture successful PCM16 AudioTrack writes after Android accepted them. Work is copied to a
+     * bounded queue; socket I/O is performed by HookPcmSocketClient's worker, never on this thread.
+     */
+    private void hookAudioTrackWrites() {
+        try {
+            XposedBridge.hookAllMethods(AudioTrack.class, "write", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        if (!(p.getResult() instanceof Integer)) return;
+                        int written = (Integer) p.getResult();
+                        if (written <= 0 || p.args == null || p.args.length < 3) return;
+                        AudioTrack track = (AudioTrack) p.thisObject;
+                        int offset = p.args[1] instanceof Integer ? (Integer) p.args[1] : 0;
+                        Object data = p.args[0];
+                        if (data instanceof short[]) {
+                            short[] pcm = (short[]) data;
+                            if (offset >= 0 && offset < pcm.length)
+                                HookPcmSocketClient.offerShorts(track, pcm, offset,
+                                    Math.min(written, pcm.length - offset));
+                        } else if (data instanceof byte[]) {
+                            byte[] pcm = (byte[]) data;
+                            if (offset >= 0 && offset < pcm.length)
+                                HookPcmSocketClient.offerBytes(track, pcm, offset,
+                                    Math.min(written, pcm.length - offset));
+                        }
+                    } catch (Throwable t) {
+                        XposedBridge.log(TAG + "AudioTrack PCM capture skipped: " + t);
+                    }
+                }
+            });
+            XposedBridge.log(TAG + "hooked AudioTrack.write PCM16 overloads");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "AudioTrack hook failed: " + t);
+        }
     }
 
     private void hookActivityLifecycle() {
