@@ -208,6 +208,8 @@ class Pipeline(
     private val drafts: () -> Boolean = { true },
     /** After each real request to the translator (jev false) or Jev (true), on a worker thread; must not block. */
     private val onService: (jev: Boolean, call: ServiceCall) -> Unit = { _, _ -> },
+    /** Maximum time a translation may wait in the MT queue; expired jobs are dropped without retry. */
+    private val maxMtQueueWaitMs: Long = 5_000L,
 ) {
     private class Queued(val job: AsrJob, val submittedAt: Long)
     private class MtJob(val q: Queued, val ja: String, val asrStartAt: Long, val asrEndAt: Long, val setup: Setup)
@@ -932,6 +934,23 @@ class Pipeline(
             if (!j.q.job.isFinal && skipDisplayDraft()) continue
             if (!j.q.job.isFinal) synchronized(lock) { sentDraft[j.q.job.segmentId] = j.ja }
             val job = j.q.job
+            val queueWaitMs = (clock() - j.asrEndAt).coerceAtLeast(0)
+            if (queueWaitMs > maxMtQueueWaitMs) {
+                // takeMatching() has already moved a final into inFlightFinals. Release both counters here so
+                // a timed-out segment cannot keep overload active or block the following captions.
+                val backlog = synchronized(lock) {
+                    if (job.isFinal) {
+                        pendingFinalAudioMs = (pendingFinalAudioMs - audioMs(job)).coerceAtLeast(0)
+                        inFlightFinals--
+                    }
+                    pendingFinals() + inFlightFinals
+                }
+                log(mapOf("ev" to "mt_queue_expired", "seg" to job.segmentId, "rev" to job.revision,
+                    "final" to job.isFinal, "queue_wait_ms" to queueWaitMs,
+                    "max_wait_ms" to maxMtQueueWaitMs, "audio_ms" to audioMs(job), "reason" to "queue_timeout"))
+                onBacklog(backlog)
+                continue
+            }
             val start = clock()
             val ctx = previousFor(job.segmentId, j.setup.previousSentences)
             // nothing to translate in a segment of only punctuation ("。" "…"): a translator answers it with commentary
