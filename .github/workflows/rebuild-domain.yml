@@ -1,4 +1,4 @@
-name: Rebuild architecture tests v23
+name: Rebuild architecture validation
 
 on:
   push:
@@ -13,24 +13,9 @@ permissions:
   contents: read
 
 jobs:
-  domain-tests:
+  validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Run new architecture unit tests
-        run: ./gradlew --no-daemon :domain:test :subtitle-coordinator:test :engine-gemini:test :media-session:test
-
-  android-storage-compile:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -42,5 +27,21 @@ jobs:
           packages: ''
       - name: Install Android 35 SDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Compile new Android storage module
-        run: ./gradlew --no-daemon :storage-android:compileDebugKotlin :audio-capture-android:compileDebugKotlin :audio-capture-android:testDebugUnitTest :android-app:compileDebugKotlin :android-app:assembleDebug
+      - name: Run unit tests and build the new debug APK
+        run: >
+          ./gradlew --no-daemon --max-workers=2
+          :domain:test
+          :engine-gemini:test
+          :subtitle-coordinator:test
+          :media-session:test
+          :storage-android:compileDebugKotlin
+          :audio-capture-android:compileDebugKotlin
+          :audio-capture-android:testDebugUnitTest
+          :android-app:compileDebugKotlin
+          :android-app:assembleDebug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulsub-gemini4-rebuild-debug
+          path: android-app/build/outputs/apk/debug/android-app-debug.apk
+          if-no-files-found: error
