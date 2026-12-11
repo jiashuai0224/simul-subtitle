@@ -584,13 +584,29 @@ class CaptionSession(private val host: SessionHost) {
         fun flushLiveFinal(reason: String) {
             val assembled = LiveTranscriptText.merge(pendingLiveFinal, liveInterim).trim()
             if (assembled.isEmpty()) return
-            if (liveSegmentId == 0L) liveSegmentId = ++nextLiveSegmentId
-            liveRevision++
-            val accepted = pl.submitRecognizedText(assembled, true, liveSegmentId, liveRevision,
-                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
-            log?.write(mapOf("ev" to "live_fragment_flushed", "seg" to liveSegmentId,
-                "rev" to liveRevision, "chars" to assembled.length, "reason" to reason, "accepted" to accepted,
-                "buffer_ms" to if (pendingLiveSince > 0L) (monoMs() - pendingLiveSince).coerceAtLeast(0) else 0L))
+            val parts = LiveTranscriptText.splitLongFinal(assembled)
+            val totalAudioMs = (liveAudioSamples * 1000L / 16_000L).coerceAtLeast(parts.size.toLong())
+            val audioStartAt = if (liveAudioEndAt > 0L) (liveAudioEndAt - totalAudioMs).coerceAtLeast(0L) else 0L
+            var allocatedAudioMs = 0L
+            parts.forEachIndexed { index, part ->
+                val partAudioMs = if (index == parts.lastIndex) {
+                    (totalAudioMs - allocatedAudioMs).coerceAtLeast(1L)
+                } else {
+                    (totalAudioMs * part.length / assembled.length).coerceAtLeast(1L)
+                }
+                allocatedAudioMs += partAudioMs
+                val partEndAt = if (liveAudioEndAt > 0L)
+                    (audioStartAt + allocatedAudioMs).coerceAtMost(liveAudioEndAt) else liveAudioEndAt
+                val segmentId = if (index == 0 && liveSegmentId != 0L) liveSegmentId else ++nextLiveSegmentId
+                val revision = if (index == 0) liveRevision + 1 else 1
+                val accepted = pl.submitRecognizedText(part, true, segmentId, revision,
+                    partEndAt, partAudioMs, liveEstimated)
+                log?.write(mapOf("ev" to "live_fragment_flushed", "seg" to segmentId,
+                    "rev" to revision, "chars" to part.length, "total_chars" to assembled.length,
+                    "part_index" to index, "part_count" to parts.size, "reason" to reason,
+                    "accepted" to accepted, "audio_ms" to partAudioMs,
+                    "buffer_ms" to if (pendingLiveSince > 0L) (monoMs() - pendingLiveSince).coerceAtLeast(0) else 0L))
+            }
             resetLiveSegment()
         }
         fun scheduleLiveFinalFlush() {
