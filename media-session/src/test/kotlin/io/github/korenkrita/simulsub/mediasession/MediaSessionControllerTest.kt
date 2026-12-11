@@ -183,6 +183,7 @@ class MediaSessionControllerTest {
         assertEquals(1, engines.size)
         assertTrue(engines.single().closed)
         assertEquals(token, controller.activeSession())
+        assertFalse("terminal setup errors must not accumulate unsendable PCM", controller.sendPcm16kMono(byteArrayOf(1, 2)))
         controller.close()
     }
 
@@ -219,6 +220,7 @@ class MediaSessionControllerTest {
         Thread.sleep(700)
         assertEquals(1, engines.size)
         assertTrue(engines.single().closed)
+        assertFalse("unauthorized sessions must reject further PCM", controller.sendPcm16kMono(byteArrayOf(1, 2)))
         controller.close()
     }
 
