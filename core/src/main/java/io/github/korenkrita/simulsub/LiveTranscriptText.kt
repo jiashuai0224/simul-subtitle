@@ -64,8 +64,11 @@ object LiveTranscriptText {
         if (a.isWhitespace() || b.isWhitespace()) return left + right
         val aScript = Character.UnicodeScript.of(a.code)
         val bScript = Character.UnicodeScript.of(b.code)
-        val spaced = aScript in SPACED_SCRIPTS || bScript in SPACED_SCRIPTS
-        return left + (if (spaced && (a.isLetterOrDigit() || b.isLetterOrDigit())) " " else "") + right
+        val betweenWords = a.isLetterOrDigit() && b.isLetterOrDigit() &&
+            (aScript in SPACED_SCRIPTS || bScript in SPACED_SCRIPTS)
+        val afterLatinPunctuation = a in LATIN_TRAILING_PUNCTUATION &&
+            b.isLetterOrDigit() && bScript in SPACED_SCRIPTS
+        return left + (if (betweenWords || afterLatinPunctuation) " " else "") + right
     }
 
     private val SPACED_SCRIPTS = setOf(
@@ -74,6 +77,7 @@ object LiveTranscriptText {
         Character.UnicodeScript.GREEK,
     )
     private val SENTENCE_ENDINGS = setOf('.', '?', '!', '。', '？', '！', '…')
+    private val LATIN_TRAILING_PUNCTUATION = setOf(',', ';', ':', '.', '?', '!', '…')
     private const val MIN_OVERLAP_CHARS = 4
     const val MAX_PENDING_CHARS = 72
 }
