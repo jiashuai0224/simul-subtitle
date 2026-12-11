@@ -1,6 +1,7 @@
 package io.github.korenkrita.simulsub.mediasession
 
 import io.github.korenkrita.simulsub.domain.MediaKey
+import io.github.korenkrita.simulsub.domain.PcmAudioFrame
 import io.github.korenkrita.simulsub.domain.SessionToken
 import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveConfig
 import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveEvent
@@ -123,6 +124,39 @@ class MediaSessionControllerTest {
         assertEquals(1, engines.size)
         assertTrue(engines.single().closed)
         assertEquals(token, controller.activeSession())
+        controller.close()
+    }
+
+
+    @Test fun preSwitchAudioFramesAreRejectedByCaptureTimestamp() {
+        val engines = mutableListOf<FakeEngine>()
+        val controller = MediaSessionController(LiveTranslationEngineFactory {
+            FakeEngine().also { engines += it }
+        })
+        val events = Events()
+        controller.start(
+            MediaKey("next-room"),
+            GeminiLiveConfig("test-key"),
+            events,
+            audioTimestampAtMediaSwitchMs = 1000L,
+        )
+        assertFalse(controller.sendAudioFrame(PcmAudioFrame(byteArrayOf(1, 2), 999L)))
+        assertTrue(controller.sendAudioFrame(PcmAudioFrame(byteArrayOf(3, 4), 1001L)))
+        assertEquals(1001L, controller.latestAudioTimestampMs())
+        controller.close()
+    }
+
+    @Test fun unauthorizedHttpFailureDoesNotReconnect() {
+        val engines = mutableListOf<FakeEngine>()
+        val controller = MediaSessionController(LiveTranslationEngineFactory {
+            FakeEngine().also { engines += it }
+        })
+        val events = Events()
+        val token = controller.start(MediaKey("protected-video"), GeminiLiveConfig("test-key"), events)
+        engines.single().emit(GeminiLiveEvent.Failed("HTTP_401", "unauthorized", token))
+        Thread.sleep(700)
+        assertEquals(1, engines.size)
+        assertTrue(engines.single().closed)
         controller.close()
     }
 
