@@ -9,8 +9,8 @@ android {
         applicationId = "io.github.korenkrita.simulsub"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "2.0.0-rebuild"
+        versionCode = 35
+        versionName = "2.0.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
