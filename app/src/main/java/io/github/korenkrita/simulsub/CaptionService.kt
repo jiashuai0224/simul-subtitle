@@ -47,6 +47,8 @@ class CaptionService : Service(), SessionHost {
     private val modelLock = Any()
     @Volatile private var sharedModels: SharedSpeechModels? = null
     private var roomActive = true
+    /** Shared source-independent lifecycle state; adapters identify content, this service owns session resets. */
+    private val contentSessions = ContentSessionCoordinator()
     private var pendingRoomLeave: Runnable? = null
     private var lastForcedRoomResetAt = 0L
     /**
@@ -88,6 +90,7 @@ class CaptionService : Service(), SessionHost {
         running = true
         showOverlay()
         roomActive = true
+        contentSessions.activate(ContentMode.LIVE, ContentIdentity("com.ss.android.ugc.aweme", "live-room"))
         startCaptionSession()
         return START_NOT_STICKY
     }
@@ -537,7 +540,11 @@ class CaptionService : Service(), SessionHost {
         if (!active) {
             val leave = Runnable {
                 pendingRoomLeave = null
-                if (roomActive) { roomActive = false; audioCapture?.resetForRoomChange(active = false); restartCaptionSession() }
+                if (contentSessions.deactivate(ContentMode.LIVE) != null) {
+                    roomActive = false
+                    audioCapture?.resetForRoomChange(active = false)
+                    restartCaptionSession()
+                }
             }
             pendingRoomLeave = leave
             main.postDelayed(leave, ROOM_LEAVE_DEBOUNCE_MS)
@@ -548,9 +555,37 @@ class CaptionService : Service(), SessionHost {
             if (now - lastForcedRoomResetAt < FORCE_ROOM_DEDUPE_MS) return
             lastForcedRoomResetAt = now
         }
-        if (forceNewRoom || !roomActive) {
-            audioCapture?.resetForRoomChange(active = true)
+        val changed = contentSessions.activate(
+            ContentMode.LIVE,
+            ContentIdentity("com.ss.android.ugc.aweme", "live-room"),
+            forceNew = forceNewRoom
+        )
+        if (changed != null) {
             roomActive = true
+            audioCapture?.resetForRoomChange(active = true)
+            restartCaptionSession()
+        }
+    }
+
+    /**
+     * Entry point for future manual/automatic media-session adapters. Both modes use exactly the
+     * same reset path as TikTok LIVE; identity changes distinguish videos, while pause/resume does not.
+     */
+    private fun activateVideoContent(identity: ContentIdentity, automatic: Boolean) {
+        pendingRoomLeave?.let(main::removeCallbacks)
+        pendingRoomLeave = null
+        val mode = if (automatic) ContentMode.VIDEO_AUTO else ContentMode.VIDEO_MANUAL
+        if (contentSessions.activate(mode, identity) != null) {
+            roomActive = true
+            audioCapture?.resetForRoomChange(active = true)
+            restartCaptionSession()
+        }
+    }
+
+    private fun deactivateContent(mode: ContentMode) {
+        if (contentSessions.deactivate(mode) != null) {
+            roomActive = false
+            audioCapture?.resetForRoomChange(active = false)
             restartCaptionSession()
         }
     }
