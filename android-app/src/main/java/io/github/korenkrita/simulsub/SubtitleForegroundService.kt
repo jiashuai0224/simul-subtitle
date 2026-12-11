@@ -156,7 +156,9 @@ class SubtitleForegroundService : Service() {
         val activeListener = listener ?: return
         if (active && packageName.isNotBlank()) {
             hookMediaActive = true
-            compositeSource?.selectSource(AudioSourceKind.LSPOSED_HOOK)
+            // The current LSPosed adapter supplies room lifecycle; PCM remains sourced from Android
+            // playback capture, matching the reference implementation. Hook PCM is a future optional source.
+            compositeSource?.selectSource(AudioSourceKind.ANDROID_PLAYBACK)
             val key = MediaKey("hook:$packageName:${roomId.ifBlank { "live" }}")
             activeBridge.beginMedia(key, GeminiLiveConfig(apiKey ?: return), activeListener)
         } else {
