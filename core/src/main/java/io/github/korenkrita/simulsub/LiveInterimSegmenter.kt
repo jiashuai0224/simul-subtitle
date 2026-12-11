@@ -156,6 +156,14 @@ class LiveInterimSegmenter(
         val (normalizedSnapshot, snapshotEnds) = normalizedEnds(snapshot)
         if (normalizedPrefix.isEmpty() || normalizedSnapshot.isEmpty()) return snapshot
 
+        // A final transcription may be a cumulative snapshot of the entire turn, while
+        // committedPrefix contains several chunks already sent to translation. Strip the
+        // complete prefix first; suffix-overlap matching below is only for delta-style finals.
+        if (normalizedSnapshot.startsWith(normalizedPrefix)) {
+            val consumed = snapshotEnds[normalizedPrefix.length - 1]
+            return snapshot.substring(consumed).trim().trimStart { !it.isLetterOrDigit() }
+        }
+
         // Gemini may switch from a cumulative interim to a final delta that starts with only
         // the tail of the already committed text. Remove that overlap too, not just the whole
         // committed prefix. Require six letters/digits to avoid eating ordinary short repeats.
