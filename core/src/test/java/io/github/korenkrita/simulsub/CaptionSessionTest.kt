@@ -326,6 +326,48 @@ class CaptionSessionTest {
     }
 
     @Test
+    fun aLongGeminiInterimIsSegmentedBeforeTurnComplete() {
+        val live = FakeLiveAsr(emitInterim = false)
+        val audio = FakeAudio(4f, null, endsByItself = false).apply {
+            gateAt = ((0.5f + 4f + 1.5f) * 16_000).toInt()
+        }
+        val host = FakeHost(audio, liveAsr = live)
+        host.prefs.keepTranscript = true
+        val session = CaptionSession(host)
+        host.post { session.start() }
+        assertTrue("Gemini did not receive speech audio", live.audioSent.await(10, TimeUnit.SECONDS))
+        assertTrue("capture did not reach the long-speech test point", audio.gated.await(10, TimeUnit.SECONDS))
+
+        val first = "主播正在连续讲解这段内容我们需要在主播还没有停下来的时候就把前面的稳定文字切出来翻译"
+        live.listener.onInterim(first)
+        live.listener.onInterim(first + "然后继续讲解后面的内容和更多细节")
+
+        val deadline = monoMs() + 5_000
+        while (host.lines.none { it.isFinal } && monoMs() < deadline) {
+            host.settle()
+            Thread.sleep(10)
+        }
+        assertTrue("a stable interim segment waited for turnComplete: ${host.lines}", host.lines.any { it.isFinal })
+
+        // The remaining tail is finalized separately; already committed text must not be repeated.
+        live.listener.onInterim(first + "然后继续讲解后面的内容和更多细节")
+        live.listener.onTurnComplete()
+        val tailDeadline = monoMs() + 5_000
+        while (host.lines.count { it.isFinal } < 2 && monoMs() < tailDeadline) {
+            host.settle()
+            Thread.sleep(10)
+        }
+        assertTrue("the final tail was not translated: ${host.lines}", host.lines.count { it.isFinal } >= 2)
+
+        audio.more.countDown()
+        host.post { session.stop() }
+        assertTrue(host.released.await(10, TimeUnit.SECONDS))
+        val transcript = Transcript.list(logs).single().readText()
+        assertTrue(transcript, transcript.contains("主播正在连续讲解"))
+        assertTrue(transcript, transcript.contains("然后继续讲解后面的内容"))
+    }
+
+    @Test
     fun stopBeforeGeminiIsReadyReplaysTheBoundedLocalAudioCache() {
         val live = FakeLiveAsr(readyOnStart = false, emitInterim = false)
         val host = FakeHost(FakeAudio(1.5f, null, endsByItself = false), liveAsr = live)
