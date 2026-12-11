@@ -1,0 +1,90 @@
+package io.github.korenkrita.simulsub.mediasession
+
+import io.github.korenkrita.simulsub.domain.MediaKey
+import io.github.korenkrita.simulsub.domain.SessionToken
+import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveConfig
+import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveEvent
+import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveListener
+import io.github.korenkrita.simulsub.engine.gemini.LiveTranslationEngine
+import org.junit.Assert.*
+import org.junit.Test
+
+class MediaSessionControllerTest {
+    private class FakeEngine : LiveTranslationEngine {
+        var token: SessionToken? = null
+        var listener: GeminiLiveListener? = null
+        var closed = false
+        override fun connect(token: SessionToken, config: GeminiLiveConfig, listener: GeminiLiveListener) {
+            this.token = token
+            this.listener = listener
+        }
+        override fun sendPcm16kMono(pcm: ByteArray) = !closed && pcm.isNotEmpty()
+        override fun close() { closed = true }
+        fun emit(event: GeminiLiveEvent) { listener?.onEvent(event) }
+    }
+
+    private class Events : MediaSessionListener {
+        val changed = mutableListOf<Pair<SessionToken?, SessionToken>>()
+        val received = mutableListOf<GeminiLiveEvent>()
+        var stopped: SessionToken? = null
+        override fun onMediaChanged(previous: SessionToken?, current: SessionToken) {
+            changed += previous to current
+        }
+        override fun onEngineEvent(event: GeminiLiveEvent) { received += event }
+        override fun onSessionStopped(previous: SessionToken?) { stopped = previous }
+    }
+
+    @Test fun switchingMediaInvalidatesOldEngineCallbacksImmediately() {
+        val engines = mutableListOf<FakeEngine>()
+        val controller = MediaSessionController(LiveTranslationEngineFactory {
+            FakeEngine().also { engines += it }
+        })
+        val events = Events()
+        val config = GeminiLiveConfig("test-key")
+        val first = controller.start(MediaKey("live-room-1"), config, events)
+        val firstEngine = engines.single()
+        firstEngine.emit(GeminiLiveEvent.Ready(first))
+        assertEquals(1, events.received.size)
+
+        val second = controller.start(MediaKey("video-2"), config, events)
+        assertTrue(firstEngine.closed)
+        assertNotEquals(first.epoch, second.epoch)
+        assertEquals(first, events.changed.last().first)
+        firstEngine.emit(GeminiLiveEvent.Ready(first))
+        assertEquals("old event must be discarded", 1, events.received.size)
+
+        engines.last().emit(GeminiLiveEvent.Ready(second))
+        assertEquals(2, events.received.size)
+        assertEquals(second, controller.activeSession())
+    }
+
+    @Test fun sameMediaIdentityDoesNotCreateAnotherSession() {
+        var created = 0
+        val controller = MediaSessionController(LiveTranslationEngineFactory {
+            created++
+            FakeEngine()
+        })
+        val events = Events()
+        val config = GeminiLiveConfig("test-key")
+        val first = controller.start(MediaKey("same-media"), config, events)
+        val again = controller.start(MediaKey("same-media"), config, events)
+        assertEquals(first, again)
+        assertEquals(1, created)
+        assertEquals(1, events.changed.size)
+    }
+
+    @Test fun stopInvalidatesTheSessionBeforeClosingEngine() {
+        lateinit var engine: FakeEngine
+        val controller = MediaSessionController(LiveTranslationEngineFactory {
+            FakeEngine().also { engine = it }
+        })
+        val events = Events()
+        val token = controller.start(MediaKey("room"), GeminiLiveConfig("test-key"), events)
+        controller.stop(events)
+        engine.emit(GeminiLiveEvent.Ready(token))
+        assertTrue(engine.closed)
+        assertNull(controller.activeSession())
+        assertEquals(token, events.stopped)
+        assertTrue(events.received.isEmpty())
+    }
+}
