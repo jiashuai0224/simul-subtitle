@@ -153,7 +153,10 @@ class CaptionService : Service(), SessionHost {
         override fun vadProb(frame: FloatArray): Float = synchronized(vadLock) { vad.prob(frame) }
         override fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? =
             prefs.geminiAsrKey?.takeIf { it.isNotBlank() }?.let {
-                GeminiLiveAsr(it, prefs.geminiAsrModel, listener)
+                // Gemini 4 Live Translate performs recognition and translation in one audio-native stream.
+                // Keep GeminiLiveAsr in the project as the legacy ASR path, but route Android live captions
+                // through the direct translation model so the translated text is not sent to MT a second time.
+                GeminiLiveTranslate(it, "zh", listener)
             }
         override fun release() { /* service-owned; a room session only releases its lease */ }
         fun destroy() {

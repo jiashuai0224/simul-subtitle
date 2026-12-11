@@ -38,6 +38,8 @@ interface LiveAsr : AutoCloseable {
     interface Listener {
         fun onInterim(text: String)
         fun onFinal(text: String)
+        /** Direct source/target transcript pair from a speech-to-speech translation model. */
+        fun onTranslated(original: String, translated: String, isFinal: Boolean) {}
         fun onTurnComplete()
         fun onStatus(message: String)
         fun onError(message: String)
@@ -603,6 +605,9 @@ class CaptionSession(private val host: SessionHost) {
             val geminiReadyOnce = java.util.concurrent.atomic.AtomicBoolean(false)
             val cloudOutputSeen = java.util.concurrent.atomic.AtomicBoolean(false)
             val callbackLock = Any()
+            var translatedSegmentId = 0L
+            var translatedRevision = 0
+            var translatedStartedAt = 0L
             // If the user stops before Gemini has produced any transcript, finish the short local safety cache
             // instead of silently throwing away speech captured during a slow initial handshake.
             replayPreReadyOnFinish = {
@@ -641,6 +646,40 @@ class CaptionSession(private val host: SessionHost) {
             var activeLocalSegmentId = -1L
             val liveClient = runCatching {
                 models.createLiveAsr(object : LiveAsr.Listener {
+                    override fun onTranslated(original: String, translated: String, isFinal: Boolean) {
+                        if (localFallback.get() || discardPendingOnStop) return
+                        synchronized(callbackLock) {
+                            val source = original.trim()
+                            val target = translated.trim()
+                            if (source.isEmpty() || target.isEmpty()) return@synchronized
+                            if (translatedSegmentId == 0L) {
+                                translatedSegmentId = nextSegmentId.incrementAndGet()
+                                translatedStartedAt = monoMs()
+                                translatedRevision = 0
+                            }
+                            translatedRevision++
+                            val audioMs = liveAudioSamples * 1000L / 16_000L
+                            val elapsedMs = (monoMs() - translatedStartedAt).coerceAtLeast(0L)
+                            onCaption(Caption(
+                                segmentId = translatedSegmentId,
+                                revision = translatedRevision,
+                                isFinal = isFinal,
+                                ja = source,
+                                zh = target,
+                                timing = Timing(audioMs, 0L, 0L, 0L, 0L, elapsedMs),
+                                audioEndAt = liveAudioEndAt,
+                                timeEstimated = liveAudioEstimated,
+                            ), log)
+                            cloudOutputSeen.set(true)
+                            if (isFinal) {
+                                translatedSegmentId = 0L
+                                translatedRevision = 0
+                                translatedStartedAt = 0L
+                                liveAudioSamples = 0L
+                                liveInSpeech = false
+                            }
+                        }
+                    }
                     override fun onInterim(text: String) {
                         if (localFallback.get()) return
                         synchronized(callbackLock) {
