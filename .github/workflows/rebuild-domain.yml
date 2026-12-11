@@ -23,4 +23,4 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Run new architecture unit tests
-        run: ./gradlew --no-daemon :domain:test :subtitle-coordinator:test :engine-gemini:test
+        run: ./gradlew --no-daemon :domain:test :subtitle-coordinator:test :engine-gemini:test :media-session:test
