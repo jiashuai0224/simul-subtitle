@@ -24,8 +24,9 @@ class TikTokRoomEventReceiver : BroadcastReceiver() {
         val forceNewRoom = active && intent.getBooleanExtra("force_new_room", false)
         var epoch = prefs.getLong(PREF_HOOK_ROOM_EPOCH, 0L)
         val lastForcedAt = prefs.getLong(PREF_HOOK_FORCE_TIME, 0L)
+        val wasActive = prefs.getBoolean(PREF_HOOK_ACTIVE, false)
         if (epoch == 0L) epoch = 1L
-        if (forceNewRoom && now - lastForcedAt > FORCE_EVENT_DEDUP_MS) {
+        if (forceNewRoom && (!wasActive || now - lastForcedAt > FORCE_EVENT_DEDUP_MS)) {
             epoch += 1L
         }
         val roomId = "room-$epoch"
