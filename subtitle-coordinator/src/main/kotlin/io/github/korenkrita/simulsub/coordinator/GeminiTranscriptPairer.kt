@@ -40,6 +40,17 @@ class GeminiTranscriptPairer(
     }
 
     @Synchronized
+    fun stopSession(token: SessionToken): List<CoordinatorEffect> {
+        if (activeToken != token) {
+            return listOf(CoordinatorEffect.Rejected(RejectReason.STALE_SESSION))
+        }
+        val effects = coordinator.discardDraft(token, segmentId)
+        activeToken = null
+        resetTurn()
+        return effects
+    }
+
+    @Synchronized
     fun accept(event: GeminiLiveEvent): List<CoordinatorEffect> {
         if (activeToken != event.token) {
             return listOf(CoordinatorEffect.Rejected(RejectReason.STALE_SESSION))
