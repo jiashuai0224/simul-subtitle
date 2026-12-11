@@ -581,7 +581,7 @@ class CaptionSession(private val host: SessionHost) {
             // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
             // now cuts at 5 s rather than 7 s, reducing the worst-case wait during continuous speech.
             // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
-            val localFallback = java.util.concurrent.atomic.AtomicBoolean(true)
+            val localFallback = java.util.concurrent.atomic.AtomicBoolean(false)
             localFallbackForClose = localFallback
             // Once a Live connection fails, stay on local ASR for this session. This avoids late local jobs racing
             // already-confirmed Gemini captions after an automatic reconnect.
@@ -808,41 +808,21 @@ class CaptionSession(private val host: SessionHost) {
                         setStatus(message)
                     }
                     override fun onError(message: String) {
-                        var activeLocal = -1L
-                        var cloudSegment = 0L
-                        synchronized(callbackLock) {
-                            activeLocal = activeLocalSegmentId
-                            cloudSegment = liveSegmentId
-                            // If Gemini had only shown a rolling draft, let local ReazonSpeech finalize that same
-                            // board segment instead of creating a duplicate line for the same utterance.
-                            if (cloudSegment > 0 && activeLocal >= 0) localIds[activeLocal] = cloudSegment
-                        }
                         fallbackLocked.set(true)
-                        localFallback.set(true)
-                        val replay = synchronized(localCacheLock) {
-                            val candidates = if (!geminiReadyOnce.get()) {
-                                localCache.entries.map { it.key to it.value }
-                            } else if (activeLocal >= 0) {
-                                localCache[activeLocal]?.let { listOf(activeLocal to it) }.orEmpty()
-                            } else emptyList()
+                        // Android uses Gemini as its only speech recognizer. Do not replay buffered audio
+                        // through the shared local-ASR pipeline; wait for Gemini's reconnect lifecycle.
+                        synchronized(localCacheLock) {
                             localCache.clear()
                             localCacheSamples = 0L
-                            candidates.map { (localId, job) ->
-                                val id = if (localId == activeLocal && cloudSegment > 0) cloudSegment
-                                    else localIds.computeIfAbsent(localId) { nextSegmentId.incrementAndGet() }
-                                localIds[localId] = id
-                                replayedLocalRevision[localId] = job.revision
-                                job.copy(segmentId = id) 
-                            }
                         }
+                        host.logWarn("Gemini Live ASR unavailable; local fallback is disabled: $message")
+                        setStatus("⚠ Gemini 识别暂不可用，正在等待云端恢复：${message}")
                         runCatching { liveForClose?.close() }
-                        replay.forEach { pl.submit(it) }
-                        setStatus("⚠ Gemini 识别暂不可用，已切换本地 ReazonSpeech：${message}")
                     }
                 })
             }.onFailure {
-                host.logWarn("Gemini Live ASR init failed; using local ASR", it)
-                setStatus("⚠ Gemini 初始化失败，使用本地 ReazonSpeech：${it.message}")
+                host.logWarn("Gemini Live ASR initialization failed", it)
+                setStatus("⚠ Gemini 初始化失败：${it.message}")
             }.getOrNull()
             liveForClose = liveClient
             if (liveClient != null) {
@@ -853,8 +833,8 @@ class CaptionSession(private val host: SessionHost) {
                     fallbackLocked.set(true)
                     localFallback.set(true)
                     runCatching { liveClient.close() }
-                    host.logWarn("Gemini Live ASR start failed; using local ASR", it)
-                    setStatus("⚠ Gemini 连接失败，使用本地 ReazonSpeech：${it.message}")
+                    host.logWarn("Gemini Live ASR start failed", it)
+                    setStatus("⚠ Gemini 连接失败，等待云端恢复：${it.message}")
                 }
             }
             val seg = Segmenter({ job ->
@@ -939,7 +919,7 @@ class CaptionSession(private val host: SessionHost) {
                                 fallbackLocked.set(true)
                                 localFallback.set(true)
                                 runCatching { liveClient.close() }
-                                host.logWarn("Gemini audio send failed; using local ASR", it)
+                                host.logWarn("Gemini audio send failed; awaiting cloud reconnect", it)
                             }
                             geminiChunkUsed = 0
                         }
