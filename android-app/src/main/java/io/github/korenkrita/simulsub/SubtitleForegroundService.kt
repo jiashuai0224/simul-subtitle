@@ -19,6 +19,8 @@ import androidx.core.app.NotificationCompat
 import io.github.korenkrita.simulsub.audiocapture.AudioSourceKind
 import io.github.korenkrita.simulsub.audiocapture.CompositePcmAudioSource
 import io.github.korenkrita.simulsub.audiocapture.HookAudioCaptureAdapter
+import io.github.korenkrita.simulsub.audiocapture.HookPcmSocketServer
+import io.github.korenkrita.simulsub.audiocapture.PcmAudioSource
 import io.github.korenkrita.simulsub.audiocapture.PlaybackAudioCapture
 import io.github.korenkrita.simulsub.audiocapture.PlaybackTranslationBridge
 import io.github.korenkrita.simulsub.coordinator.GeminiTranscriptPairer
@@ -37,7 +39,7 @@ class SubtitleForegroundService : Service() {
     private var projection: MediaProjection? = null
     private var bridge: PlaybackTranslationBridge? = null
     private var compositeSource: CompositePcmAudioSource? = null
-    private var hookAudioSource: HookAudioCaptureAdapter? = null
+    private var hookAudioSource: PcmAudioSource? = null
     private var hookMediaActive = false
     private var pairer: GeminiTranscriptPairer? = null
     private var monitor: MediaSessionIdentityMonitor? = null
@@ -97,7 +99,12 @@ class SubtitleForegroundService : Service() {
 
         lastMediaKey = mediaPrefs.getString(PREF_LAST_MEDIA_KEY, null)
             ?.takeIf { it.isNotBlank() }?.let(::MediaKey)
-        val hookSource = HookAudioCaptureAdapter()
+        val hookReceiver = HookAudioCaptureAdapter()
+        val hookSource: PcmAudioSource = runCatching {
+            val tiktokUid = packageManager.getApplicationInfo(TIKTOK_PACKAGE, 0).uid
+            HookPcmSocketServer(tiktokUid, hookReceiver)
+        }.onFailure { Log.w(TAG, "TikTok package unavailable; Hook PCM socket disabled", it) }
+            .getOrDefault(hookReceiver)
         val source = CompositePcmAudioSource(PlaybackAudioCapture(mediaProjection), hookSource)
         hookAudioSource = hookSource
         compositeSource = source
@@ -276,6 +283,7 @@ class SubtitleForegroundService : Service() {
         const val EXTRA_PROJECTION_DATA = "projection_data"
         const val EXTRA_API_KEY = "gemini_api_key"
         private const val TAG = "SimulSub"
+        private const val TIKTOK_PACKAGE = "com.zhiliaoapp.musically"
         private const val CHANNEL_ID = "simulsub_translation"
         private const val NOTIFICATION_ID = 4107
         private const val PREF_LAST_MEDIA_KEY = "last_media_key"
