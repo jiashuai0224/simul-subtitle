@@ -96,7 +96,7 @@ class Prefs(ctx: Context) : SessionPrefs {
 
     /** Spoken language (null = auto: Japanese or English) and caption language; read when a session starts. */
     override var sourceLang: Lang?
-        get() = sp.getString("sourceLang", "ja").let { if (it == "auto") null else Lang.of(it) ?: Lang.JA }
+        get() = sp.getString("sourceLang", "auto").let { if (it == "auto") null else Lang.of(it) ?: Lang.JA }
         set(v) = sp.edit().putString("sourceLang", v?.code ?: "auto").apply()
     /** a preset language, or one the user typed ("custom:<name>") */
     override var targetLang: Target
