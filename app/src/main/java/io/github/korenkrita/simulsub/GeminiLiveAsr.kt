@@ -129,7 +129,7 @@ class GeminiLiveAsr(
                 val setup = JSONObject()
                     .put("model", model)
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put(
-                        "text", "Transcribe only natural spoken words from the foreground speaker. Ignore background music, singing, lyrics, instrumental audio and sound effects. Do not invent speech. Preserve the spoken wording."
+                        "text", "You are a multilingual speech recognizer. Detect the language directly from the audio for each utterance; do not assume Japanese, Chinese, or any language from the app locale, previous utterances, names, or context. Transcribe the foreground speaker verbatim in the exact language actually spoken: if the speaker speaks English, output English words in Latin script; if Japanese, output Japanese; if another language, preserve that language and script. Never translate, transliterate, or convert spoken English into Japanese phonetics. Do not mix languages unless the speaker genuinely code-switches. Ignore background music, singing, lyrics, instrumental audio and sound effects. Do not invent speech."
                     ))))
                     .put("inputAudioTranscription", JSONObject().put("mode", "VERBATIM"))
                     // Match the transcription-only Live setup used by the verified TKLiveTrans reference branch.
