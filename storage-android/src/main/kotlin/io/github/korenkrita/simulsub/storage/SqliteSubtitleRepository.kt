@@ -93,6 +93,39 @@ class SqliteSubtitleRepository(context: Context) : SubtitleRepository {
         return result
     }
 
+    override fun loadMediaHistory(mediaKey: MediaKey): List<SubtitleSegment> {
+        val result = mutableListOf<SubtitleSegment>()
+        helper.readableDatabase.query(
+            SubtitleDbHelper.TABLE,
+            null,
+            "${SubtitleDbHelper.COL_MEDIA_KEY}=?",
+            arrayOf(mediaKey.value),
+            null, null,
+            "${SubtitleDbHelper.COL_EPOCH} ASC, ${SubtitleDbHelper.COL_SEQUENCE} ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val sessionId = SessionId(cursor.getString(cursor.getColumnIndexOrThrow(SubtitleDbHelper.COL_SESSION_ID)))
+                val token = SessionToken(
+                    sessionId = sessionId,
+                    epoch = cursor.getLong(cursor.getColumnIndexOrThrow(SubtitleDbHelper.COL_EPOCH)),
+                    mediaKey = mediaKey,
+                )
+                result += SubtitleSegment(
+                    id = SegmentId(cursor.getString(cursor.getColumnIndexOrThrow(SubtitleDbHelper.COL_SEGMENT_ID))),
+                    token = token,
+                    sequence = cursor.getLong(cursor.getColumnIndexOrThrow(SubtitleDbHelper.COL_SEQUENCE)),
+                    revision = cursor.getLong(cursor.getColumnIndexOrThrow(SubtitleDbHelper.COL_REVISION)),
+                    sourceText = cursor.getString(cursor.getColumnIndexOrThrow(SubtitleDbHelper.COL_SOURCE)),
+                    translatedText = cursor.getString(cursor.getColumnIndexOrThrow(SubtitleDbHelper.COL_TRANSLATION)),
+                    status = SegmentStatus.COMMITTED,
+                    firstAudioTimestampMs = cursor.getLong(cursor.getColumnIndexOrThrow(SubtitleDbHelper.COL_FIRST_AUDIO_MS)),
+                    lastAudioTimestampMs = cursor.getLong(cursor.getColumnIndexOrThrow(SubtitleDbHelper.COL_LAST_AUDIO_MS)),
+                )
+            }
+        }
+        return result
+    }
+
     override fun clearMediaHistory(mediaKey: MediaKey) {
         helper.writableDatabase.delete(
             SubtitleDbHelper.TABLE,
