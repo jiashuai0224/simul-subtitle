@@ -49,6 +49,16 @@ class LiveInterimSegmenterTest {
     }
 
     @Test
+    fun aShortRepeatedFinalIsDroppedButARepeatedInterimCanBeNewSpeech() {
+        val segmenter = LiveInterimSegmenter()
+        segmenter.commit("主播已经说过的完整片段")
+
+        assertEquals("", segmenter.stripRepeatedFinal("主播已经"))
+        assertEquals("新的内容", segmenter.stripRepeatedFinal("主播已经说过的完整片段新的内容"))
+        assertEquals("主播再次说话", segmenter.stripCommitted("主播再次说话"))
+    }
+
+    @Test
     fun resetStartsANewIndependentTurn() {
         val segmenter = LiveInterimSegmenter()
         val first = "这是一个已经完整识别的句子。"
