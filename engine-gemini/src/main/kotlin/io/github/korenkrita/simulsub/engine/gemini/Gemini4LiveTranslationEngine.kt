@@ -36,6 +36,7 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
             .connectTimeout(config.connectTimeoutMillis, TimeUnit.MILLISECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
             .build()
         client = http
         val request = Request.Builder()
@@ -62,7 +63,7 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                // The Live API sends JSON control messages; binary frames are not used by this client.
+                handleMessage(bytes.utf8(), activeToken ?: return)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
