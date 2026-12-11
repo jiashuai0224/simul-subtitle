@@ -82,7 +82,7 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
             }
         }
         val handle = TextView(appContext).apply {
-            text = "↘"
+            this.text = "↘"
             textSize = 20f
             setTextColor(Color.WHITE)
             setPadding(dp(12), dp(2), dp(12), dp(4))
@@ -214,7 +214,7 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
     }
 
     private fun dp(value: Int): Int =
-        (value * appContext.appContext.resources.displayMetrics.density).toInt()
+        (value * appContext.resources.displayMetrics.density).toInt()
 
     companion object {
         private const val MAX_HISTORY_SEGMENTS = 200
