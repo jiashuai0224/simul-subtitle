@@ -66,7 +66,7 @@ jobs:
             --out "$OUT" "$RUNNER_TEMP/aligned.apk"
           "$BUILD_TOOLS/zipalign" -c -v 4 "$OUT"
           VERIFY_OUTPUT="$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT")"
-          printf '%s\\n' "$VERIFY_OUTPUT"
+          printf '%s\n' "$VERIFY_OUTPUT"
           echo "$VERIFY_OUTPUT" | grep -F "Signer #1 certificate SHA-256 digest: 9c7c091ed8c10b1ac0ec843efe5ae2b5aa405a8a3ef49e7a003a22c075769969"
           echo "$VERIFY_OUTPUT" | grep -F "Verified using v3 scheme (APK Signature Scheme v3): true"
           BADGING="$("$BUILD_TOOLS/aapt" dump badging "$OUT")"
