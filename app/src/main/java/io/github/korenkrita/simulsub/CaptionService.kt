@@ -147,7 +147,7 @@ class CaptionService : Service(), SessionHost {
         override val asr: Asr = object : Asr {
             override fun recognize(samples: FloatArray): String = ""
             override fun recognizeTimed(samples: FloatArray): Recognition =
-                Recognition.of("", emptyList(), emptyList(), Recognition.PAD_S)
+                Recognition.of("", emptyArray(), floatArrayOf(), Recognition.PAD_S)
         }
         override fun vadProb(frame: FloatArray): Float = synchronized(vadLock) { vad.prob(frame) }
         override fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? =
