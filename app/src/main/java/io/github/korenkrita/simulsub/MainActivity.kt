@@ -817,11 +817,15 @@ class MainActivity : Activity() {
         box = group(root, "普通视频自动模式")
         switchRow(box, "自动识别正在播放的视频", "开启后，在你已启动字幕并授权通知访问时，自动跟随系统可识别的媒体会话。切换到不同视频会清空当前字幕和会话历史；暂停同一视频不会清空。部分应用不提供媒体标题/媒体 ID，或禁止系统捕获音频时，无法自动识别或翻译。", prefs.autoVideoCapture) { enabled ->
             prefs.autoVideoCapture = enabled
+            if (CaptionService.running) {
+                startService(Intent(this, CaptionService::class.java).setAction(CaptionService.ACTION_AUTO_MODE_CHANGED))
+            }
             if (enabled) {
                 val allowed = getSystemService(android.app.NotificationManager::class.java)
                     .isNotificationListenerAccessGranted(ComponentName(this, MediaSessionListenerService::class.java))
                 if (allowed) {
                     if (!CaptionService.running) start()
+                    else MediaSessionListenerService.refreshIfConnected()
                 } else {
                     autoStartAfterNotificationAccess = true
                     try { startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }
