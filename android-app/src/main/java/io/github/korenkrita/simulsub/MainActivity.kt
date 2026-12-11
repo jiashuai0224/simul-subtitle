@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
             hint = "粘贴 Gemini API Key"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            singleLine = true
+            setSingleLine(true)
             setText(vault.read().orEmpty())
         }
         root.addView(apiKeyInput, matchWidth())
