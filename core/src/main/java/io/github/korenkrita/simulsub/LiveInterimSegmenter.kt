@@ -30,7 +30,7 @@ class LiveInterimSegmenter(
         val common = commonPrefixLength(previousSnapshot, current)
         val stable = current.substring(0, common)
         previousSnapshot = current
-        val safe = safePrefix(stable)
+        val safe = if (audioMs >= maxCutMs) stable else safePrefix(stable)
         if (safe.isEmpty()) return null
 
         val punctuationEnd = sentenceBoundary(safe)
