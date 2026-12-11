@@ -3,6 +3,7 @@ package io.github.korenkrita.simulsub.hook;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.media.AudioTrack;
+import java.nio.ByteBuffer;
 import android.content.Context;
 import android.content.Intent;
 import java.util.HashSet;
@@ -66,6 +67,8 @@ public final class TikTokHook implements IXposedHookLoadPackage {
                             if (offset >= 0 && offset < pcm.length)
                                 HookPcmSocketClient.offerBytes(track, pcm, offset,
                                     Math.min(written, pcm.length - offset));
+                        } else if (data instanceof ByteBuffer) {
+                            HookPcmSocketClient.offerByteBuffer(track, (ByteBuffer) data, written);
                         }
                     } catch (Throwable t) {
                         XposedBridge.log(TAG + "AudioTrack PCM capture skipped: " + t);
