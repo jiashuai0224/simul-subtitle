@@ -71,7 +71,7 @@ class GeminiTranscriptPairer(
     }
 
     private fun emitPairedRevision(): List<CoordinatorEffect> {
-        if (!sourceDirty || !translationDirty) return emptyList()
+        if ((!sourceDirty && !translationDirty) || sourceFull.isBlank() || translationFull.isBlank()) return emptyList()
         sourceDirty = false
         translationDirty = false
         val effects = processStableClauses()
