@@ -121,55 +121,167 @@ class CaptionService : Service(), SessionHost {
     @SuppressLint("MissingPermission") // checked in MainActivity
     override fun openAudio(log: SessionLog?): AudioSource {
         val p = projection ?: error("屏幕共享已结束")
-        val cfg = AudioPlaybackCaptureConfiguration.Builder(p)
-            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-            .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-            .build()
-        val fmt = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-            .setSampleRate(16_000)
-            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-            .build()
-        val minBuf = AudioRecord.getMinBufferSize(16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT)
-        val rec = AudioRecord.Builder()
-            .setAudioFormat(fmt)
-            .setBufferSizeInBytes(maxOf(minBuf, 16_000 * 4 * 2)) // 2 s of slack
-            .setAudioPlaybackCaptureConfig(cfg)
-            .build()
-        try {
-            check(rec.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord 初始化失败" }
-            rec.startRecording()
-            check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "无法开始录音（可能被其他 App 占用）" }
-        } catch (e: Throwable) { rec.release(); throw e }
-        return object : AudioSource {
-            @Volatile private var cancelled = false
-            private val ts = AudioTimestamp()
-            private var framesRead = 0L
-            override var estimated = true; private set
-            // Non-blocking reads: cancel is only a flag, so the main thread never touches AudioRecord and the
-            // session thread is the only one that calls stop()/release().
-            override fun read(frame: FloatArray): Long {
-                var off = 0
-                while (off < frame.size) {
-                    if (cancelled) return -1
-                    val n = rec.read(frame, off, frame.size - off, AudioRecord.READ_NON_BLOCKING)
-                    check(n >= 0) { "读取音频失败 ($n)" }
-                    if (n == 0) Thread.sleep(10)
-                    off += n
+        val capture = synchronized(audioCaptureLock) {
+            audioCapture ?: PersistentAudioCapture(p).also { audioCapture = it }
+        }
+        return capture.subscribe()
+    }
+
+    /**
+     * One service-owned AudioRecord and one reader thread for the entire screen-capture lifetime.
+     * Room sessions subscribe/unsubscribe; they never start, stop, or release the recorder themselves.
+     * Each subscriber has a small bounded queue so a slow/tearing-down room cannot grow memory without limit.
+     */
+    private val audioCaptureLock = Any()
+    @Volatile private var audioCapture: PersistentAudioCapture? = null
+
+    private data class AudioPacket(val samples: FloatArray, val capturedAtMs: Long, val estimated: Boolean)
+
+    private inner class PersistentAudioCapture(p: MediaProjection) {
+        private val subscribers = java.util.concurrent.CopyOnWriteArraySet<Subscriber>()
+        @Volatile private var running = true
+        @Volatile private var failure: String? = null
+        private val recorder: AudioRecord
+        private val reader: Thread
+
+        init {
+            val cfg = AudioPlaybackCaptureConfiguration.Builder(p)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+            val fmt = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                .setSampleRate(16_000)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                .build()
+            val minBuf = AudioRecord.getMinBufferSize(
+                16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT)
+            recorder = AudioRecord.Builder()
+                .setAudioFormat(fmt)
+                .setBufferSizeInBytes(maxOf(minBuf, 16_000 * 4 * 2))
+                .setAudioPlaybackCaptureConfig(cfg)
+                .build()
+            try {
+                check(recorder.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord 初始化失败" }
+                recorder.startRecording()
+                check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    "无法开始录音（可能被其他 App 占用）"
                 }
-                framesRead += frame.size
-                // Capture time of this frame's last sample, from the HAL timestamp when available,
-                // so time spent waiting in the AudioRecord buffer counts as latency.
-                val hal = rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
-                estimated = !hal
-                return if (hal) (ts.nanoTime + (framesRead - ts.framePosition) * 1_000_000_000L / 16_000) / 1_000_000
-                else monoMs() // read time: underestimates latency by the time spent in the AudioRecord buffer
+            } catch (e: Throwable) {
+                recorder.release()
+                running = false
+                throw e
             }
-            // playback capture does not end by itself: the user ends sharing, and the service stops
-            override fun endReason(): String? = null
-            override fun close() { runCatching { rec.stop() }; rec.release() }
-            override fun cancel() { cancelled = true }
+            reader = Thread(::captureLoop, "simulsub-audio-capture").also { it.start() }
+        }
+
+        fun subscribe(): AudioSource {
+            check(running) { failure ?: "系统音频采集已停止" }
+            val source = Subscriber()
+            subscribers += source
+            if (!running) {
+                subscribers -= source
+                throw IllegalStateException(failure ?: "系统音频采集已停止")
+            }
+            return source
+        }
+
+        fun stop() {
+            running = false
+            subscribers.forEach { it.cancel() }
+            // The reader owns AudioRecord.stop()/release(); its blocking read is only one 512-sample frame.
+        }
+
+        private fun captureLoop() {
+            val ts = AudioTimestamp()
+            val samples = FloatArray(512) // Silero VAD's 32 ms frame at 16 kHz
+            var framesRead = 0L
+            try {
+                while (running) {
+                    val n = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
+                    if (!running) break
+                    check(n >= 0) { "读取音频失败 ($n)" }
+                    if (n == 0) continue
+                    framesRead += n
+                    val hal = recorder.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
+                    val capturedAt = if (hal) {
+                        (ts.nanoTime + (framesRead - ts.framePosition) * 1_000_000_000L / 16_000L) / 1_000_000L
+                    } else monoMs()
+                    val packet = AudioPacket(samples.copyOf(n), capturedAt, !hal)
+                    subscribers.forEach { it.offer(packet) }
+                }
+            } catch (t: Throwable) {
+                if (running) {
+                    failure = "系统音频采集失败：${t.message ?: t.javaClass.simpleName}"
+                    Log.w(TAG, failure, t)
+                }
+            } finally {
+                running = false
+                subscribers.forEach { it.markEnded() }
+                runCatching { recorder.stop() }
+                runCatching { recorder.release() }
+                synchronized(audioCaptureLock) {
+                    if (audioCapture === this@PersistentAudioCapture) audioCapture = null
+                }
+            }
+        }
+
+        private inner class Subscriber : AudioSource {
+            private val queue = java.util.concurrent.ArrayBlockingQueue<AudioPacket>(64) // about 2 s
+            @Volatile private var cancelled = false
+            @Volatile private var ended = false
+            @Volatile private var estimatedValue = true
+            private var current: AudioPacket? = null
+            private var offset = 0
+            override val estimated: Boolean get() = estimatedValue
+
+            fun offer(packet: AudioPacket) {
+                if (cancelled || ended) return
+                if (!queue.offer(packet)) {
+                    queue.poll()
+                    queue.offer(packet) // prefer live audio over stale backlog
+                }
+            }
+
+            fun markEnded() { ended = true }
+
+            override fun read(frame: FloatArray): Long {
+                if (cancelled) return -1L
+                var written = 0
+                var capturedAt = 0L
+                while (written < frame.size) {
+                    if (cancelled) return -1L
+                    var packet = current
+                    if (packet == null || offset >= packet.samples.size) {
+                        packet = queue.poll(250, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        if (packet == null) {
+                            if (ended || !running) return -1L
+                            continue
+                        }
+                        current = packet
+                        offset = 0
+                    }
+                    val count = minOf(frame.size - written, packet.samples.size - offset)
+                    System.arraycopy(packet.samples, offset, frame, written, count)
+                    written += count
+                    offset += count
+                    capturedAt = packet.capturedAtMs
+                    estimatedValue = packet.estimated
+                }
+                return capturedAt
+            }
+
+            override fun endReason(): String? = failure
+            override fun close() {
+                cancel()
+                subscribers -= this
+            }
+            override fun cancel() {
+                cancelled = true
+                queue.clear()
+                subscribers -= this
+            }
         }
     }
 
@@ -422,6 +534,7 @@ class CaptionService : Service(), SessionHost {
         pendingRoomLeave = null
         session?.stop()
         session = null
+        synchronized(audioCaptureLock) { audioCapture?.stop(); audioCapture = null }
         runCatching { unregisterReceiver(screenOn) }
         running = false; paused = false; ended = false
         projection?.stop()
