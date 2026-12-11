@@ -124,8 +124,8 @@ class TranslationTest {
         assertTrue(en, !en.contains("舰长") && en.contains("翻译成自然、口语化的英语"))
         // another or an unknown source language: the background does not say the streamer is Japanese
         val auto = byokSystem(Scene.VTUBER, null, Target.ZH)
-        assertTrue(auto, auto.contains("日语或英语") && auto.contains("根据【当前句】判断具体语种") &&
-            auto.contains("不要把日语假名误当成英语") && auto.contains("这是虚拟主播（VTuber）") &&
+        assertTrue(auto, auto.contains("任意语言") && auto.contains("根据【当前句】判断具体语种") &&
+            auto.contains("原文可能是任意语言") && auto.contains("这是虚拟主播（VTuber）") &&
             !auto.contains("日本虚拟主播"))
         assertFalse(byokSystem(Scene.GENERAL, Lang.JA, Target.ZH).contains("背景"))
     }
