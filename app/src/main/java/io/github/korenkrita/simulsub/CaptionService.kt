@@ -335,9 +335,9 @@ class CaptionService : Service(), SessionHost {
                 "heightFrac" -> if (captionH == 0) { applyHeight(); layout(); anchor(); savePlace() }
                 "showJa", "showStats" -> { v.setShown(prefs.showJa, prefs.showStats); session?.prefChanged(key) }
                 "palette" -> v.setColors(CaptionOverlayView.palette(prefs.palette))
-                "finalOnly" -> { v.setFinalOnly(prefs.finalOnly); session.prefChanged(key) }
+                "finalOnly" -> { v.setFinalOnly(prefs.finalOnly); session?.prefChanged(key) }
                 // the captions and the translation settings are the session's
-                else -> key?.let { session.prefChanged(it) }
+                else -> key?.let { session?.prefChanged(it) }
             }
         }.also { prefs.listen(it) }
         v.setCardWidth(cardW)
