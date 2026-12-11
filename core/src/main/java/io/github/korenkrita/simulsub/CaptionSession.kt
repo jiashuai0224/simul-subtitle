@@ -675,8 +675,7 @@ class CaptionSession(private val host: SessionHost) {
                                     liveRevision = 0
                                     log?.write(mapOf("ev" to "gemini_interim_segment_committed", "seg" to segment,
                                         "rev" to revision, "chars" to cut.text.length, "remaining_chars" to cut.remainder.length,
-                                        "audio_ms" to audioMs, "cut_reason" to if (audioMs >= 5_000L) "max_wait" else
-                                            if (audioMs >= 3_000L) "continuous_speech" else "sentence_boundary"))
+                                        "audio_ms" to audioMs, "cut_reason" to cut.reason))
                                     if (cut.remainder.isNotEmpty()) {
                                         liveSegmentId = nextSegmentId.incrementAndGet()
                                         lastLiveSegmentId = liveSegmentId
