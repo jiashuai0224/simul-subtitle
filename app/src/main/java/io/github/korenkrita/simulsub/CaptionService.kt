@@ -144,6 +144,7 @@ class CaptionService : Service(), SessionHost {
         private val vadLock = Any()
         // Android transcription is Gemini-only. This inert adapter satisfies the shared desktop/Android
         // session interface; Android never submits local recognition jobs.
+        override val supportsLocalAsrFallback: Boolean = false
         override val asr: Asr = object : Asr {
             override fun recognize(samples: FloatArray): String = ""
             override fun recognizeTimed(samples: FloatArray): Recognition =
