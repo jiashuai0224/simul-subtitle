@@ -118,6 +118,49 @@ class PipelineTest {
     }
 
     @Test
+    fun aNewerFinalRejectsLateStreamingDraftsFromOlderAndSameSegments() {
+        val mt = GateMt()
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(1)
+        val p = Pipeline(FakeAsr(), mt, {
+            out.add(it)
+            if (it.isFinal) done.countDown()
+        }, judgeEnds = false)
+        p.start()
+        assertTrue(p.submitRecognizedText("confirmed segment two", true, 2, 1, monoMs(), 1_000))
+        assertTrue("final did not enter translation", mt.entered.await(2, TimeUnit.SECONDS))
+        assertFalse("older segment draft must be rejected", p.submitRecognizedText("late old draft", false, 1, 9, monoMs(), 500))
+        assertFalse("draft after its own final must be rejected", p.submitRecognizedText("late same draft", false, 2, 9, monoMs(), 500))
+        mt.gate.countDown()
+        assertTrue("final was not delivered", done.await(3, TimeUnit.SECONDS))
+        p.stop(); p.awaitStopped()
+        assertEquals(listOf(2L), out.map { it.segmentId })
+        assertTrue(out.single().isFinal)
+    }
+
+    @Test
+    fun aFinalInvalidatesAnOfflineDraftAlreadyBeingRecognized() {
+        val asr = GateAsr()
+        val mt = FakeMt(1)
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(1)
+        val p = Pipeline(asr, mt, {
+            out.add(it)
+            if (it.isFinal) done.countDown()
+        }, judgeEnds = false)
+        p.start()
+        assertTrue(p.submit(job(1, 1, false, 10)))
+        assertTrue("draft ASR did not start", asr.entered.await(2, TimeUnit.SECONDS))
+        assertTrue(p.submit(job(2, 1, true, 100)))
+        assertFalse("old draft submitted after newer final", p.submit(job(1, 2, false, 20)))
+        asr.gate.countDown()
+        assertTrue("final was not delivered", done.await(3, TimeUnit.SECONDS))
+        p.stop(); p.awaitStopped()
+        assertEquals(listOf(2L), out.map { it.segmentId })
+        assertEquals(listOf("ja100"), mt.order)
+    }
+
+    @Test
     fun streamingFinalReserveIsBoundedAndRejectsOnlyBeyondItsAudioBudget() {
         val mt = GateMt()
         val out = Collections.synchronizedList(ArrayList<Caption>())
