@@ -149,6 +149,9 @@ final class HookPcmSocketClient {
             try {
                 socket = new LocalSocket();
                 socket.connect(new LocalSocketAddress(SOCKET_NAME, LocalSocketAddress.Namespace.ABSTRACT));
+                // A reconnect starts a fresh transport epoch; never replay frames queued before it.
+                QUEUE.clear();
+                synchronized (BUFFER_LOCK) { pendingSize = 0; }
                 output = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
                 while (started && socket.isConnected()) {
                     byte[] frame = QUEUE.poll(1, TimeUnit.SECONDS);
