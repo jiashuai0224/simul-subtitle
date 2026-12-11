@@ -118,6 +118,7 @@ class MainActivity : Activity() {
         manualCheckStopped = false
     }
 
+    private var autoStartAfterNotificationAccess = false
     private var inSettings = false
     /** Index into [TABS]: the settings category shown. */
     private var tab = 0
@@ -450,6 +451,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (autoStartAfterNotificationAccess) {
+            autoStartAfterNotificationAccess = false
+            val allowed = getSystemService(android.app.NotificationManager::class.java)
+                .isNotificationListenerAccessGranted(ComponentName(this, MediaSessionListenerService::class.java))
+            if (allowed && !CaptionService.running) start()
+            else if (!allowed) Toast.makeText(this, "尚未开启通知访问，自动识别视频无法工作；你仍可手动开始字幕。", Toast.LENGTH_LONG).show()
+        }
         loadStyle() // the overlay toolbar may have changed size / opacity / mode meanwhile (no listener while paused)
         renderLang()
         syncMode()
@@ -809,8 +817,18 @@ class MainActivity : Activity() {
         switchRow(box, "自动识别正在播放的视频", "开启后，在你已启动字幕并授权通知访问时，自动跟随系统可识别的媒体会话。切换到不同视频会清空当前字幕和会话历史；暂停同一视频不会清空。部分应用不提供媒体标题/媒体 ID，或禁止系统捕获音频时，无法自动识别或翻译。", prefs.autoVideoCapture) { enabled ->
             prefs.autoVideoCapture = enabled
             if (enabled) {
-                try { startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }
-                catch (_: Exception) { Toast.makeText(this, "请在系统设置中开启 SimulSub 的通知使用权", Toast.LENGTH_LONG).show() }
+                val allowed = getSystemService(android.app.NotificationManager::class.java)
+                    .isNotificationListenerAccessGranted(ComponentName(this, MediaSessionListenerService::class.java))
+                if (allowed) {
+                    if (!CaptionService.running) start()
+                } else {
+                    autoStartAfterNotificationAccess = true
+                    try { startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }
+                    catch (_: Exception) {
+                        autoStartAfterNotificationAccess = false
+                        Toast.makeText(this, "请在系统设置中开启 SimulSub 的通知使用权", Toast.LENGTH_LONG).show()
+                    }
+                }
             }
         }
         box.addView(hint("说明：此开关不会绕过 Android 的屏幕录制/音频捕获授权。请先在首页点击「开始字幕」并允许捕获；自动模式只在字幕服务运行期间工作。TikTok 直播仍由 LSPosed Hook 自动接管。"))
