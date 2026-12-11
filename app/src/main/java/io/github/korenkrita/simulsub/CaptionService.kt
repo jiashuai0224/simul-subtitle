@@ -473,7 +473,7 @@ class CaptionService : Service(), SessionHost {
         const val ACTION_STOP = "stop"
         /** flips the running session's pause */
         const val ACTION_PAUSE = "pause"
-        private const val FORCE_ROOM_DEDUPE_MS = 1_500L
+        private const val FORCE_ROOM_DEDUPE_MS = 350L
         const val ACTION_ROOM_EVENT = "io.github.korenkrita.simulsub.action.ROOM_EVENT"
         const val EXTRA_ROOM_ACTIVE = "room_active"
         const val EXTRA_FORCE_NEW_ROOM = "force_new_room"
