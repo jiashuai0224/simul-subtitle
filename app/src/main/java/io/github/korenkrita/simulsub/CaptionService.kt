@@ -175,6 +175,7 @@ class CaptionService : Service(), SessionHost {
         private val historyLock = Any()
         private val history = ArrayDeque<AudioPacket>()
         private val historyCapacity = 256 // 8.2 s of bounded room-start audio
+        @Volatile private var acceptingAudio = roomActive
         @Volatile private var running = true
         @Volatile private var failure: String? = null
         private val recorder: AudioRecord
@@ -221,6 +222,7 @@ class CaptionService : Service(), SessionHost {
             val source = Subscriber()
             synchronized(historyLock) {
                 check(running) { failure ?: "系统音频采集已停止" }
+                check(acceptingAudio) { "当前不在直播间，暂不接收音频" }
                 history.forEach { source.offer(it) }
                 subscribers += source
             }
@@ -228,8 +230,10 @@ class CaptionService : Service(), SessionHost {
         }
 
         /** A new room must never inherit the previous room's buffered audio. */
-        fun resetForRoomChange() {
+        fun resetForRoomChange(active: Boolean) {
             synchronized(historyLock) {
+                // Never buffer TikTok feed / other app audio while outside a live room.
+                acceptingAudio = active
                 history.clear()
                 subscribers.toList().forEach { it.cancel() }
             }
@@ -258,9 +262,11 @@ class CaptionService : Service(), SessionHost {
                     } else monoMs()
                     val packet = AudioPacket(samples.copyOf(n), capturedAt, !hal)
                     synchronized(historyLock) {
-                        history.addLast(packet)
-                        while (history.size > historyCapacity) history.removeFirst()
-                        subscribers.forEach { it.offer(packet) }
+                        if (acceptingAudio) {
+                            history.addLast(packet)
+                            while (history.size > historyCapacity) history.removeFirst()
+                            subscribers.forEach { it.offer(packet) }
+                        }
                     }
                 }
             } catch (t: Throwable) {
@@ -531,7 +537,7 @@ class CaptionService : Service(), SessionHost {
         if (!active) {
             val leave = Runnable {
                 pendingRoomLeave = null
-                if (roomActive) { roomActive = false; audioCapture?.resetForRoomChange(); restartCaptionSession() }
+                if (roomActive) { roomActive = false; audioCapture?.resetForRoomChange(active = false); restartCaptionSession() }
             }
             pendingRoomLeave = leave
             main.postDelayed(leave, ROOM_LEAVE_DEBOUNCE_MS)
@@ -543,7 +549,7 @@ class CaptionService : Service(), SessionHost {
             lastForcedRoomResetAt = now
         }
         if (forceNewRoom || !roomActive) {
-            audioCapture?.resetForRoomChange()
+            audioCapture?.resetForRoomChange(active = true)
             roomActive = true
             restartCaptionSession()
         }
