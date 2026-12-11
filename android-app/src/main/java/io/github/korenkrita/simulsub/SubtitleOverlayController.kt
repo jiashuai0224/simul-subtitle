@@ -67,6 +67,10 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
                 pinnedToBottom = child == null ||
                     scrollY + view.height >= child.height - dp(24)
             }
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) revealBackground()
+                false
+            }
         }
         val panel = LinearLayout(appContext).apply {
             orientation = LinearLayout.VERTICAL
