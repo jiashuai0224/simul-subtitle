@@ -208,7 +208,7 @@ class GeminiLiveTranslate(
         return current + (if (needsSpace) " " else "") + next
     }
 
-    private fun flushAsFinal() {
+    @Synchronized private fun flushAsFinal() {
         val source = inputText.trim()
         val target = outputText.trim()
         if (source.isNotEmpty() && target.isNotEmpty()) listener.onTranslated(source, target, true)
@@ -217,9 +217,12 @@ class GeminiLiveTranslate(
         listener.onTurnComplete()
     }
 
-    private fun reconnect(reason: String) {
+    @Synchronized private fun reconnect(reason: String) {
         if (!running.get()) return
         ready = false
+        // Preserve the last paired text before replacing a connection. The next socket starts
+        // with a clean turn so old-language fragments cannot leak into the new stream.
+        flushAsFinal()
         val old = socket
         socket = null
         old?.close(1011, reason.take(100))
