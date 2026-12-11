@@ -1,7 +1,7 @@
 package io.github.korenkrita.simulsub.audiocapture
 
-import android.media.projection.MediaProjection
 import io.github.korenkrita.simulsub.domain.MediaKey
+import io.github.korenkrita.simulsub.domain.PcmAudioFrame
 import io.github.korenkrita.simulsub.domain.SessionToken
 import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveConfig
 import io.github.korenkrita.simulsub.mediasession.LiveTranslationEngineFactory
@@ -9,18 +9,17 @@ import io.github.korenkrita.simulsub.mediasession.MediaSessionController
 import io.github.korenkrita.simulsub.mediasession.MediaSessionListener
 
 /**
- * Shared bridge for TikTok LIVE and ordinary playback.
- * Capture remains running across media changes; only the logical translation session is replaced.
+ * Shared bridge for Android playback capture and LSPosed-fed audio.
+ * The source remains running across media changes; only the logical translation session is replaced.
  */
 class PlaybackTranslationBridge(
-    projection: MediaProjection,
+    private val audioSource: PcmAudioSource,
     engineFactory: LiveTranslationEngineFactory,
     private val onCaptureError: (String, Throwable?) -> Unit,
 ) : PlaybackCaptureListener, AutoCloseable {
     private val sessions = MediaSessionController(engineFactory)
-    private val capture = PlaybackAudioCapture(projection, this)
 
-    fun startCapture() = capture.start()
+    fun startCapture() = audioSource.start(this)
 
     fun beginMedia(
         mediaKey: MediaKey,
@@ -31,18 +30,18 @@ class PlaybackTranslationBridge(
             mediaKey = mediaKey,
             config = config,
             listener = listener,
-            audioTimestampAtMediaSwitchMs = capture.latestCaptureTimestampMs(),
+            audioTimestampAtMediaSwitchMs = audioSource.latestCaptureTimestampMs(),
         )
-        capture.setAcceptingAudio(true)
+        audioSource.setAcceptingAudio(true)
         return token
     }
 
     fun stopMedia(listener: MediaSessionListener? = null) {
-        capture.setAcceptingAudio(false)
+        audioSource.setAcceptingAudio(false)
         sessions.stop(listener)
     }
 
-    override fun onFrame(frame: io.github.korenkrita.simulsub.domain.PcmAudioFrame) {
+    override fun onFrame(frame: PcmAudioFrame) {
         sessions.sendAudioFrame(frame)
     }
 
@@ -52,11 +51,11 @@ class PlaybackTranslationBridge(
 
     fun activeSession(): SessionToken? = sessions.activeSession()
 
-    fun latestCaptureTimestampMs(): Long = capture.latestCaptureTimestampMs()
+    fun latestCaptureTimestampMs(): Long = audioSource.latestCaptureTimestampMs()
 
     override fun close() {
-        capture.setAcceptingAudio(false)
-        capture.close()
+        audioSource.setAcceptingAudio(false)
+        audioSource.close()
         sessions.close()
     }
 }
