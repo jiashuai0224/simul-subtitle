@@ -140,20 +140,14 @@ class CaptionService : Service(), SessionHost {
      * Sherpa/VAD entry points are serialized because a room handover may briefly overlap teardown and warm-up.
      */
     private inner class SharedSpeechModels(asrThreads: Int) : SpeechModels {
-        private val nativeAsr = SherpaAsr(assets, asrThreads)
-        private val vad = try { SileroProb(assets) } catch (t: Throwable) {
-            nativeAsr.release()
-            throw t
-        }
-        private val asrLock = Any()
+        private val vad = SileroProb(assets)
         private val vadLock = Any()
+        // Android transcription is Gemini-only. This inert adapter satisfies the shared desktop/Android
+        // session interface; Android never submits local recognition jobs.
         override val asr: Asr = object : Asr {
-            override fun recognize(samples: FloatArray): String = synchronized(asrLock) {
-                nativeAsr.recognize(samples)
-            }
-            override fun recognizeTimed(samples: FloatArray): Recognition = synchronized(asrLock) {
-                nativeAsr.recognizeTimed(samples)
-            }
+            override fun recognize(samples: FloatArray): String = ""
+            override fun recognizeTimed(samples: FloatArray): Recognition =
+                Recognition.of("", emptyList(), emptyList(), Recognition.PAD_S)
         }
         override fun vadProb(frame: FloatArray): Float = synchronized(vadLock) { vad.prob(frame) }
         override fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? =
@@ -162,7 +156,6 @@ class CaptionService : Service(), SessionHost {
             }
         override fun release() { /* service-owned; a room session only releases its lease */ }
         fun destroy() {
-            nativeAsr.release()
             vad.release()
         }
     }
