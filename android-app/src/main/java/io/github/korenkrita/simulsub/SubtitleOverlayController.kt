@@ -29,6 +29,12 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
     private var root: LinearLayout? = null
     private var scroll: ScrollView? = null
     private var content: TextView? = null
+    private var resizeHandle: TextView? = null
+    private var windowParams: WindowManager.LayoutParams? = null
+    private var resizeDownX = 0f
+    private var resizeDownY = 0f
+    private var resizeStartWidth = 0
+    private var resizeStartHeight = 0
     private var pinnedToBottom = true
     private var revealGeneration = 0
 
@@ -75,20 +81,59 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
                 false
             }
         }
+        val handle = TextView(appContext).apply {
+            text = "↘"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(2), dp(12), dp(4))
+            visibility = View.GONE
+            gravity = Gravity.CENTER
+            setOnTouchListener { _, event ->
+                revealBackground()
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        resizeDownX = event.rawX
+                        resizeDownY = event.rawY
+                        resizeStartWidth = root?.width ?: (resources.displayMetrics.widthPixels - dp(24))
+                        resizeStartHeight = root?.height ?: dp(160)
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val params = windowParams
+                        val panel = root
+                        if (params != null && panel != null) {
+                            params.width = (resizeStartWidth + (event.rawX - resizeDownX).toInt())
+                                .coerceIn(dp(160), resources.displayMetrics.widthPixels)
+                            params.height = (resizeStartHeight + (event.rawY - resizeDownY).toInt())
+                                .coerceIn(dp(100), (resources.displayMetrics.heightPixels * 0.65f).toInt())
+                            runCatching { windowManager.updateViewLayout(panel, params) }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                    else -> true
+                }
+            }
+        }
         val panel = LinearLayout(appContext).apply {
             orientation = LinearLayout.VERTICAL
             background = panelBackground
             addView(scroller, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                0,
+                1f
             ))
+            addView(handle, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = Gravity.END })
             setOnTouchListener { _, event ->
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) revealBackground()
                 false
             }
         }
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
+            resources.displayMetrics.widthPixels - dp(24),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -103,6 +148,8 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
         root = panel
         scroll = scroller
         content = text
+        resizeHandle = handle
+        windowParams = params
         appearancePrefs.registerOnSharedPreferenceChangeListener(appearanceListener)
         applyAppearance()
     }
@@ -143,10 +190,12 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
         revealGeneration += 1
         val generation = revealGeneration
         background.setColor(0x99000000.toInt())
+        resizeHandle?.visibility = View.VISIBLE
         root?.invalidate()
         handler.postDelayed({
             if (generation == revealGeneration) {
                 background.setColor(0x00000000)
+                resizeHandle?.visibility = View.GONE
                 root?.invalidate()
             }
         }, REVEAL_DURATION_MS)
@@ -161,6 +210,8 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
         root = null
         scroll = null
         content = null
+        resizeHandle = null
+        windowParams = null
     }
 
     private fun dp(value: Int): Int =
