@@ -556,7 +556,13 @@ class CaptionService : Service(), SessionHost {
         val identity = ContentIdentity(pkg, mediaId)
         lastMediaIdentity = identity
         lastMediaTitle = intent.getStringExtra(EXTRA_MEDIA_TITLE).orEmpty()
-        if (prefs.autoVideoCapture) activateVideoContent(identity, automatic = true)
+        if (prefs.autoVideoCapture) {
+            activateVideoContent(identity, automatic = true)
+        } else if (contentSessions.current().mode == ContentMode.VIDEO_MANUAL ||
+            contentSessions.current().mode == ContentMode.VIDEO_AUTO) {
+            // Even in manual mode, media metadata lets us detect A → B and clear the old video's captions.
+            activateVideoContent(identity, automatic = false)
+        }
         getSystemService(NotificationManager::class.java).notify(1, notification())
     }
 
