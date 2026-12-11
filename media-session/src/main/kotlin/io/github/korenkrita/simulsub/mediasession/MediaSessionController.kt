@@ -117,8 +117,10 @@ class MediaSessionController(
         listener: MediaSessionListener,
     ) {
         try {
+            // Keep controller-owned audio buffered until Ready. Sending during CONNECTING
+            // would transfer ownership to the engine's volatile queue; a failed handshake
+            // would then discard those frames before the next reconnect can replay them.
             engine.connect(token, config, GeminiLiveListener { event -> handleEngineEvent(engine, token, event) })
-            drainPendingAudioLocked(engine)
         } catch (t: Throwable) {
             safeNotify(listener, GeminiLiveEvent.Failed(
                 "CONNECT",
