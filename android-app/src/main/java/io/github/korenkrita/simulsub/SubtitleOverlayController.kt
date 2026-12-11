@@ -50,11 +50,11 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
             textSize = 16f
             setLineSpacing(dp(3).toFloat(), 1f)
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            text = "SimulSub 已就绪，等待媒体音频…"
+            this.text = "SimulSub 已就绪，等待媒体音频…"
         }
         val scroller = object : ScrollView(appContext) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val maxHeight = (resources.displayMetrics.heightPixels * 0.42f).toInt()
+                val maxHeight = (appContext.resources.displayMetrics.heightPixels * 0.42f).toInt()
                 val availableHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
                     maxHeight
                 } else {
@@ -94,7 +94,7 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
                     MotionEvent.ACTION_DOWN -> {
                         resizeDownX = event.rawX
                         resizeDownY = event.rawY
-                        resizeStartWidth = root?.width ?: (resources.displayMetrics.widthPixels - dp(24))
+                        resizeStartWidth = root?.width ?: (appContext.resources.displayMetrics.widthPixels - dp(24))
                         resizeStartHeight = root?.height ?: dp(160)
                         true
                     }
@@ -103,9 +103,9 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
                         val panel = root
                         if (params != null && panel != null) {
                             params.width = (resizeStartWidth + (event.rawX - resizeDownX).toInt())
-                                .coerceIn(dp(160), resources.displayMetrics.widthPixels)
+                                .coerceIn(dp(160), appContext.resources.displayMetrics.widthPixels)
                             params.height = (resizeStartHeight + (event.rawY - resizeDownY).toInt())
-                                .coerceIn(dp(100), (resources.displayMetrics.heightPixels * 0.65f).toInt())
+                                .coerceIn(dp(100), (appContext.resources.displayMetrics.heightPixels * 0.65f).toInt())
                             runCatching { windowManager.updateViewLayout(panel, params) }
                         }
                         true
@@ -132,7 +132,7 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
             }
         }
         val params = WindowManager.LayoutParams(
-            resources.displayMetrics.widthPixels - dp(24),
+            appContext.resources.displayMetrics.widthPixels - dp(24),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -214,7 +214,7 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
     }
 
     private fun dp(value: Int): Int =
-        (value * appContext.resources.displayMetrics.density).toInt()
+        (value * appContext.appContext.resources.displayMetrics.density).toInt()
 
     companion object {
         private const val MAX_HISTORY_SEGMENTS = 200
