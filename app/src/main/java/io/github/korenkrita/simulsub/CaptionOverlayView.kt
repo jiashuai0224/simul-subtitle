@@ -60,7 +60,7 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
     private var lastLines: List<Line> = emptyList()
     private var lastStats: String? = null
     var locked = false; private set
-    /** In the live overlay, reveal the configured card background only while a finger is touching it. */
+    /** Editing affordance remains visible briefly after the last interaction, not just while a finger is down. */
     private var touchHighlight = false
 
     private fun applyBackgroundAppearance() {
@@ -73,12 +73,22 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         )
     }
 
+    private val hideHighlightRunnable = Runnable { setTouchHighlight(false) }
+
     private fun setTouchHighlight(v: Boolean) {
-        if (!interactive || touchHighlight == v) return
-        touchHighlight = v
-        applyBackgroundAppearance()
-        invalidate()
+        if (!interactive) return
+        removeCallbacks(hideHighlightRunnable)
+        if (touchHighlight != v) {
+            touchHighlight = v
+            applyBackgroundAppearance()
+            showCorners()
+            invalidate()
+        }
+        if (v) postDelayed(hideHighlightRunnable, HIGHLIGHT_IDLE_MS)
     }
+
+    /** Any edit/tap/drag refreshes the 3-second visible editing window. */
+    private fun keepEditingVisible() { setTouchHighlight(true) }
 
     /** Overlay host callbacks (unused for the preview). */
     var onMove: (dx: Int, dy: Int) -> Unit = { _, _ -> }
@@ -501,12 +511,16 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
     private fun toggleLock() { setLocked(!locked); if (locked) hideToolbar() }
     /** the resize marks go with the toolbar: shown (and draggable) only while it is open and the card is unlocked */
     private fun showCorners() {
-        val on = interactive && !locked && toolbar.visibility == VISIBLE
+        val on = interactive && !locked && touchHighlight
         corners.forEach { it.visibility = if (on) VISIBLE else GONE }
     }
 
     private val hideRunnable = Runnable { hideToolbar() }
-    private fun bumpToolbarTimer() { removeCallbacks(hideRunnable); postDelayed(hideRunnable, 4_000) }
+    private fun bumpToolbarTimer() {
+        keepEditingVisible()
+        removeCallbacks(hideRunnable)
+        postDelayed(hideRunnable, 4_000)
+    }
     private fun showToolbar() {
         toolbar.visibility = VISIBLE
         showCorners()
@@ -535,16 +549,18 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         if (interactive) when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 removeCallbacks(hideRunnable)
-                setTouchHighlight(true)
+                keepEditingVisible()
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (toolbar.visibility == VISIBLE) bumpToolbarTimer()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                // Keep the frame and corner handles visible for 3 seconds after the last finger action.
+                keepEditingVisible()
+                if (toolbar.visibility == VISIBLE) {
+                    removeCallbacks(hideRunnable)
+                    postDelayed(hideRunnable, 4_000)
+                }
+            }
         }
-        val handled = super.dispatchTouchEvent(e)
-        if (interactive && (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL)) {
-            // The background is a touch-only affordance, not a persistent overlay mode.
-            setTouchHighlight(false)
-        }
-        return handled
+        return super.dispatchTouchEvent(e)
     }
     private fun installGestures() {
         val slop = dp(8f)
@@ -559,11 +575,12 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
                     downX = e.rawX; downY = e.rawY; lastX = downX; lastY = downY; moved = false
                     val gx = minOf(grab, card.width / 2f); val gy = minOf(grab, card.height / 2f)
                     val l = e.x < gx; val r = e.x > card.width - gx; val t = e.y < gy; val b = e.y > card.height - gy
-                    corner = if (locked || toolbar.visibility != VISIBLE) -1 else when { t && l -> 0; t && r -> 1; b && r -> 2; b && l -> 3; else -> -1 }
+                    corner = if (locked || !touchHighlight) -1 else when { t && l -> 0; t && r -> 1; b && r -> 2; b && l -> 3; else -> -1 }
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!moved && (abs(e.rawX - downX) > slop || abs(e.rawY - downY) > slop)) moved = true
                     if (moved && !locked) {
+                        keepEditingVisible()
                         // whole pixels only: keep the fraction for the next move, or slow drags would not move at all
                         val dx = (e.rawX - lastX).toInt(); val dy = (e.rawY - lastY).toInt()
                         if (dx != 0 || dy != 0) {
@@ -594,6 +611,8 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         const val TOOLBAR_GAP_DP = 6f
         /** how long new lines take to slide into place */
         const val SLIDE_MS = 200L
+        /** Editing background and four resize handles fade after this much inactivity. */
+        const val HIGHLIGHT_IDLE_MS = 3_000L
 
         /** Caption colour schemes; the first is the default. ids are stored in prefs, keep them stable. */
         val PALETTES = listOf(
