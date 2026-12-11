@@ -8,7 +8,7 @@ import android.content.Intent
 class TikTokRoomEventReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != ACTION) return
-        if (!HookBroadcastSecurity.isTikTokSender(this, context)) return
+        if (!HookBroadcastSecurity.isTikTokSender(this)) return
         val owner = intent.getStringExtra("owner").orEmpty()
         val method = intent.getStringExtra("method").orEmpty()
         val type = intent.getStringExtra("type").orEmpty()
