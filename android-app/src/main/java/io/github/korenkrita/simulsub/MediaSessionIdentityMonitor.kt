@@ -42,6 +42,11 @@ class MediaSessionIdentityMonitor(
         }
     }
 
+    fun refresh() {
+        if (!started) return
+        runCatching { update(manager.getActiveSessions(listenerComponent)) }
+    }
+
     private fun update(controllers: List<MediaController>) {
         val candidate = controllers.firstOrNull { controller ->
             val state = controller.playbackState?.state
