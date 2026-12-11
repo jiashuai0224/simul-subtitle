@@ -1,0 +1,170 @@
+package io.github.korenkrita.simulsub
+
+import android.Manifest
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+
+class MainActivity : ComponentActivity() {
+    private lateinit var apiKeyInput: EditText
+    private lateinit var status: TextView
+    private val vault by lazy { ApiKeyVault(this) }
+    private var waitingForSettings = false
+
+    private val projectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == RESULT_OK && data != null) {
+            val key = apiKeyInput.text?.toString()?.trim().orEmpty()
+            if (key.isBlank()) {
+                status.text = "请先填写 Gemini API Key"
+                return@registerForActivityResult
+            }
+            vault.save(key)
+            val service = Intent(this, SubtitleForegroundService::class.java)
+                .setAction(SubtitleForegroundService.ACTION_START)
+                .putExtra(SubtitleForegroundService.EXTRA_RESULT_CODE, result.resultCode)
+                .putExtra(SubtitleForegroundService.EXTRA_PROJECTION_DATA, data)
+                .putExtra(SubtitleForegroundService.EXTRA_API_KEY, key)
+            ContextCompat.startForegroundService(this, service)
+            status.text = "正在启动音频采集与 Gemini 翻译服务…"
+        } else {
+            status.text = "未授予屏幕/音频采集权限"
+        }
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) requestProjection() else status.text = "需要通知权限来保持前台服务运行"
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(28), dp(22), dp(24))
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        root.addView(TextView(this).apply {
+            text = "SimulSub"
+            textSize = 28f
+        }, matchWidth())
+        root.addView(TextView(this).apply {
+            text = "全新 Gemini 4 实时语音翻译架构"
+            textSize = 15f
+            setPadding(0, dp(8), 0, dp(22))
+        }, matchWidth())
+        root.addView(TextView(this).apply {
+            text = "Gemini API Key"
+            textSize = 14f
+        }, matchWidth())
+        apiKeyInput = EditText(this).apply {
+            hint = "粘贴 Gemini API Key"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            singleLine = true
+            setText(vault.read().orEmpty())
+        }
+        root.addView(apiKeyInput, matchWidth())
+        status = TextView(this).apply {
+            text = "先填写 API Key，再授权媒体音频采集。"
+            textSize = 13f
+            setPadding(0, dp(16), 0, dp(16))
+        }
+        root.addView(status, matchWidth())
+        root.addView(Button(this).apply {
+            text = "授权并开始翻译"
+            setOnClickListener { beginStartFlow() }
+        }, matchWidth())
+        root.addView(Button(this).apply {
+            text = "停止翻译"
+            setOnClickListener {
+                startService(Intent(this@MainActivity, SubtitleForegroundService::class.java)
+                    .setAction(SubtitleForegroundService.ACTION_STOP))
+                status.text = "已发送停止指令"
+            }
+        }, matchWidth())
+        root.addView(Button(this).apply {
+            text = "清除已保存的 API Key"
+            setOnClickListener {
+                vault.clear()
+                apiKeyInput.setText("")
+                status.text = "API Key 已清除"
+            }
+        }, matchWidth())
+        root.addView(TextView(this).apply {
+            text = "媒体切换会建立新的隔离会话；已完成字幕在重连时保留，切换媒体时按规则清理。音频只在检测到活动媒体会话后送入模型。"
+            textSize = 12f
+            setPadding(0, dp(24), 0, 0)
+        }, matchWidth())
+        setContentView(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (waitingForSettings) {
+            waitingForSettings = false
+            beginStartFlow()
+        }
+    }
+
+    private fun beginStartFlow() {
+        val key = apiKeyInput.text?.toString()?.trim().orEmpty()
+        if (key.isBlank()) {
+            status.text = "请先填写 Gemini API Key"
+            return
+        }
+        vault.save(key)
+        if (!Settings.canDrawOverlays(this)) {
+            waitingForSettings = true
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            status.text = "请允许 SimulSub 显示悬浮字幕"
+            return
+        }
+        if (!hasNotificationListenerAccess()) {
+            waitingForSettings = true
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            status.text = "请允许 SimulSub 读取活动媒体会话"
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        requestProjection()
+    }
+
+    private fun hasNotificationListenerAccess(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+        return enabled.contains(packageName)
+    }
+
+    private fun requestProjection() {
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projectionLauncher.launch(manager.createScreenCaptureIntent())
+    }
+
+    private fun matchWidth() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+    ).apply { bottomMargin = dp(10) }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}
