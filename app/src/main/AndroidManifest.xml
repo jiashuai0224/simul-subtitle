@@ -28,6 +28,9 @@
             android:name=".CaptionService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <receiver android:name=".TikTokRoomEventReceiver" android:enabled="true" android:exported="true">
+            <intent-filter><action android:name="io.github.korenkrita.simulsub.action.TIKTOK_ROOM_EVENT" /></intent-filter>
+        </receiver>
         <!-- shares only the verified update APK cache with the system installer -->
         <provider
             android:name=".UpdateFileProvider"
