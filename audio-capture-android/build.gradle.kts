@@ -15,4 +15,5 @@ android {
 dependencies {
     implementation(project(":domain"))
     implementation(project(":media-session"))
+    testImplementation("junit:junit:4.13.2")
 }
