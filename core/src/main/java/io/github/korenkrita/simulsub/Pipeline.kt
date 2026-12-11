@@ -365,6 +365,7 @@ class Pipeline(
         var pendingAudio = 0L
         var didOverload = false
         synchronized(lock) {
+            pruneExpiredMtQueueLocked(clock())
             val duration = audioMs(job)
             val mayFlushFinal = job.isFinal && !draining &&
                 pendingFinalAudioMs + duration <= maxPendingAudioMs + FINAL_RESERVE_MS
@@ -425,6 +426,7 @@ class Pipeline(
         var replaced = 0
         var skipDraft = false
         synchronized(lock) {
+            pruneExpiredMtQueueLocked(clock())
             val mayFlushCurrentStreamFinal = isFinal && !draining &&
                 pendingFinalAudioMs + duration <= maxPendingAudioMs + FINAL_RESERVE_MS
             if (!running || failed || (overloaded && !mayFlushCurrentStreamFinal)) return false
@@ -1184,6 +1186,22 @@ class Pipeline(
                 for (j in 1..b.length) { val cur = dp[j]; dp[j] = if (x == b[j - 1]) prev + 1 else maxOf(dp[j], dp[j - 1]); prev = cur }
             }
             return dp[b.length]
+        }
+    }
+
+    // caller holds lock. Prune stale MT work before the audio-budget overload check, so a blocked
+    // network request cannot let already-expired queue entries stop audio capture or grow memory.
+    private fun pruneExpiredMtQueueLocked(now: Long) {
+        val expired = mtQueue.filter { now - it.asrEndAt > maxMtQueueWaitMs }
+        if (expired.isEmpty()) return
+        mtQueue.removeIf { now - it.asrEndAt > maxMtQueueWaitMs }
+        expired.forEach { j ->
+            val job = j.q.job
+            val waited = (now - j.asrEndAt).coerceAtLeast(0)
+            if (job.isFinal) pendingFinalAudioMs = (pendingFinalAudioMs - audioMs(job)).coerceAtLeast(0)
+            log(mapOf("ev" to "mt_queue_expired", "seg" to job.segmentId, "rev" to job.revision,
+                "final" to job.isFinal, "queue_wait_ms" to waited,
+                "max_wait_ms" to maxMtQueueWaitMs, "audio_ms" to audioMs(job), "reason" to "queue_timeout"))
         }
     }
 
