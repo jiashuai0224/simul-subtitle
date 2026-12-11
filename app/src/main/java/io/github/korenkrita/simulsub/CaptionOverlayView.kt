@@ -60,6 +60,25 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
     private var lastLines: List<Line> = emptyList()
     private var lastStats: String? = null
     var locked = false; private set
+    /** In the live overlay, reveal the configured card background only while a finger is touching it. */
+    private var touchHighlight = false
+
+    private fun applyBackgroundAppearance() {
+        val visibleAlpha = if (interactive && !touchHighlight) 0f else bgAlpha
+        bg.setColor(colors.bg and 0x00FFFFFF or ((visibleAlpha * 255).toInt().coerceIn(0, 255) shl 24))
+        // Keep the outline in sync with the temporary touch highlight; no persistent frame over the live video.
+        bg.setStroke(
+            dp(0.5f).toInt().coerceAtLeast(1),
+            if (colors.shadow && visibleAlpha >= 0.2f) 0x1AFFFFFF else 0,
+        )
+    }
+
+    private fun setTouchHighlight(v: Boolean) {
+        if (!interactive || touchHighlight == v) return
+        touchHighlight = v
+        applyBackgroundAppearance()
+        invalidate()
+    }
 
     /** Overlay host callbacks (unused for the preview). */
     var onMove: (dx: Int, dy: Int) -> Unit = { _, _ -> }
@@ -278,13 +297,11 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
         textSp = sizeSp; bgAlpha = alpha
         text.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
         applyCaptionHeight() // a fixed height is clamped to one line, which depends on the font size
-        bg.setColor(colors.bg and 0x00FFFFFF or ((alpha * 255).toInt().coerceIn(0, 255) shl 24))
+        applyBackgroundAppearance()
         // with a fully transparent card the text keeps a stronger shadow so it stays readable on video;
         // dark text on a light card has none (a black shadow would only blur it)
         if (colors.shadow) text.setShadowLayer(dp(if (alpha < 0.2f) 4f else 3f), 0f, dp(1f), 0xEE000000.toInt())
         else text.setShadowLayer(0f, 0f, 0f, 0)
-        // magpie's hairline edge on a dark card, so it stands off a dark video; none once the card is nearly clear
-        bg.setStroke(dp(0.5f).toInt().coerceAtLeast(1), if (colors.shadow && alpha >= 0.2f) 0x1AFFFFFF else 0)
         corners.forEach { it.setColorFilter(colors.zh) }
     }
 
@@ -516,10 +533,18 @@ class CaptionOverlayView(ctx: Context, private val interactive: Boolean) : Linea
     // restarts when the finger lifts
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         if (interactive) when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> removeCallbacks(hideRunnable)
+            MotionEvent.ACTION_DOWN -> {
+                removeCallbacks(hideRunnable)
+                setTouchHighlight(true)
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (toolbar.visibility == VISIBLE) bumpToolbarTimer()
         }
-        return super.dispatchTouchEvent(e)
+        val handled = super.dispatchTouchEvent(e)
+        if (interactive && (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL)) {
+            // The background is a touch-only affordance, not a persistent overlay mode.
+            setTouchHighlight(false)
+        }
+        return handled
     }
     private fun installGestures() {
         val slop = dp(8f)
