@@ -42,18 +42,27 @@ class CaptionService : Service(), SessionHost {
     private var projection: MediaProjection? = null
     private var overlay: CaptionOverlayView? = null
     override val prefs by lazy { Prefs(this) }
-    private val session by lazy { CaptionSession(this) }
+    @Volatile private var session: CaptionSession? = null
+    private var roomActive = true
+    private var roomRestartInProgress = false
+    private var pendingRoomLeave: Runnable? = null
+    private var lastForcedRoomResetAt = 0L
     /**
      * The screen came on: a pause's timer does not count deep sleep, so a pause that ended while the phone slept
      * is shown as over now.
      */
     private val screenOn = object : android.content.BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { session.refresh() }
+        override fun onReceive(c: Context, i: Intent) { session?.refresh() }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_ROOM_EVENT) {
+            handleRoomEvent(intent.getBooleanExtra(EXTRA_ROOM_ACTIVE, true),
+                intent.getBooleanExtra(EXTRA_FORCE_NEW_ROOM, false))
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
         // the home screen's and the notification's 暂停/继续; a service started only for it has nothing to pause
         if (intent?.action == ACTION_PAUSE) { if (projection != null) togglePause() else stopSelf(); return START_NOT_STICKY }
@@ -73,7 +82,8 @@ class CaptionService : Service(), SessionHost {
         projection = p
         running = true
         showOverlay()
-        session.start()
+        roomActive = true
+        startCaptionSession()
         return START_NOT_STICKY
     }
 
@@ -323,7 +333,7 @@ class CaptionService : Service(), SessionHost {
                     v.applyStyle(prefs.textSp.coerceIn(CaptionOverlayView.MIN_SP, CaptionOverlayView.MAX_SP), prefs.bgAlpha)
                 "widthFrac" -> (area().width() * prefs.widthFrac).toInt().let { if (it != cardW) { cardW = it; layout() } }
                 "heightFrac" -> if (captionH == 0) { applyHeight(); layout(); anchor(); savePlace() }
-                "showJa", "showStats" -> { v.setShown(prefs.showJa, prefs.showStats); session.prefChanged(key) }
+                "showJa", "showStats" -> { v.setShown(prefs.showJa, prefs.showStats); session?.prefChanged(key) }
                 "palette" -> v.setColors(CaptionOverlayView.palette(prefs.palette))
                 "finalOnly" -> { v.setFinalOnly(prefs.finalOnly); session.prefChanged(key) }
                 // the captions and the translation settings are the session's
@@ -351,13 +361,67 @@ class CaptionService : Service(), SessionHost {
         main.post { onDisplayChanged?.invoke() } // after the new window bounds are in effect
     }
 
+    private fun handleRoomEvent(active: Boolean, forceNewRoom: Boolean) {
+        pendingRoomLeave?.let(main::removeCallbacks)
+        pendingRoomLeave = null
+        if (!active) {
+            val leave = Runnable {
+                pendingRoomLeave = null
+                if (roomActive) { roomActive = false; restartCaptionSession() }
+            }
+            pendingRoomLeave = leave
+            main.postDelayed(leave, ROOM_LEAVE_DEBOUNCE_MS)
+            return
+        }
+        if (forceNewRoom) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastForcedRoomResetAt < FORCE_ROOM_DEDUPE_MS) return
+            lastForcedRoomResetAt = now
+        }
+        if (forceNewRoom || !roomActive) {
+            roomActive = true
+            restartCaptionSession()
+        }
+    }
+
+    private fun startCaptionSession() {
+        if (projection == null || !roomActive || session != null || roomRestartInProgress) return
+        CaptionSession(this).also { session = it; it.start() }
+    }
+
+    /** Release old native resources before opening the next room's audio pipeline. */
+    private fun restartCaptionSession() {
+        overlay?.setLines(listOf(CaptionOverlayView.Line("正在切换直播间…", null, false, -1L)), null)
+        val old = session
+        if (roomRestartInProgress) { old?.stop(); return }
+        if (old == null) {
+            if (roomActive) startCaptionSession()
+            else overlay?.setLines(listOf(CaptionOverlayView.Line("等待进入直播间…", null, false, -1L)), null)
+            return
+        }
+        roomRestartInProgress = true
+        old.stop()
+        Thread({
+            old.awaitStopped()
+            main.post {
+                if (session === old) session = null
+                roomRestartInProgress = false
+                if (projection != null && roomActive) startCaptionSession()
+                else overlay?.setLines(listOf(CaptionOverlayView.Line("等待进入直播间…", null, false, -1L)), null)
+            }
+        }, "simulsub-room-reset").start()
+    }
+
     /** Strong reference: SharedPreferences only keeps listeners weakly. */
     private var prefListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     override fun onDestroy() {
         // Never blocks the main thread and never frees native objects: the session thread notices the stop,
         // finishes, waits for the pipeline workers and releases everything itself.
-        session.stop()
+        pendingRoomLeave?.let(main::removeCallbacks)
+        pendingRoomLeave = null
+        session?.stop()
+        session = null
         runCatching { unregisterReceiver(screenOn) }
         running = false; paused = false; ended = false
         projection?.stop()
@@ -372,8 +436,9 @@ class CaptionService : Service(), SessionHost {
     /** Main thread. */
     private fun togglePause() {
         if (ended) return
-        val p = !session.paused
-        session.setPaused(p); paused = p
+        val activeSession = session ?: return
+        val p = !activeSession.paused
+        activeSession.setPaused(p); paused = p
         overlay?.setPaused(p)
         getSystemService(NotificationManager::class.java).notify(1, notification())
     }
@@ -408,6 +473,11 @@ class CaptionService : Service(), SessionHost {
         const val ACTION_STOP = "stop"
         /** flips the running session's pause */
         const val ACTION_PAUSE = "pause"
+        private const val FORCE_ROOM_DEDUPE_MS = 1_500L
+        const val ACTION_ROOM_EVENT = "io.github.korenkrita.simulsub.action.ROOM_EVENT"
+        const val EXTRA_ROOM_ACTIVE = "room_active"
+        const val EXTRA_FORCE_NEW_ROOM = "force_new_room"
+        private const val ROOM_LEAVE_DEBOUNCE_MS = 1_200L
         /** captions never take more than this part of the usable height, so the toolbar always fits */
         const val MAX_CAPTION_FRAC = 0.4f
 

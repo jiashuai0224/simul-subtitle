@@ -210,12 +210,21 @@ class CaptionSession(private val host: SessionHost) {
         refresh()
     }
 
-    /** UI thread. */
+    @Volatile private var worker: Thread? = null
+
+    /** UI thread. One CaptionSession is one-shot; a room switch creates a new instance. */
+    @Synchronized
     fun start() {
+        if (worker != null) return
         refresh()
-        // fixed at the start: switching it while models load affects the next session, as the switch says
         val keepLogs = prefs.keepLogs; val keepTranscript = prefs.keepTranscript
-        Thread({ session(keepLogs, keepTranscript) }, "jpsub-session").start()
+        worker = Thread({ session(keepLogs, keepTranscript) }, "jpsub-session").also { it.start() }
+    }
+
+    /** Called by the room-reset coordinator off the Android main thread. */
+    fun awaitStopped() {
+        val thread = worker ?: return
+        if (thread !== Thread.currentThread()) thread.join()
     }
 
     private fun session(keepLogs: Boolean, keepTranscript: Boolean) {
