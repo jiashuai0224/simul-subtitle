@@ -114,3 +114,17 @@ Never log API keys, authorization headers, raw audio, or transcript text by defa
 
 ## 9. Explicitly out of scope for reuse
 The following legacy concepts are not architectural foundations for this rebuild: LiveAsr, ASR→MT Pipeline, legacy CaptionSession, old Segmenter/LiveInterimSegmenter, local ASR fallback, and a separate text-translation executor. Any useful low-level code must be re-evaluated and rewritten behind the new contracts rather than imported as-is.
+
+## 10. Android integration now being built
+
+- `android-app/` is the clean application entry point and depends only on the new domain, engine, coordinator, media-session, storage, and audio-capture modules.
+- `audio-capture-android/` exposes the `PcmAudioSource` port. The current Android source uses MediaProjection playback capture at 16 kHz, mono, PCM16, in approximately 100 ms frames.
+- `CompositePcmAudioSource` supports selecting one source per active media identity so Android playback capture and a future hook-fed source cannot double-submit the same audio.
+- Ordinary media identity is observed through `MediaSessionManager`, including metadata and playback-state changes.
+- TikTok LIVE room lifecycle is detected through the LSPosed entrypoint and a validated room-event receiver. The hook identifies room entry/exit; the current audio path remains Android playback capture, as in the reference branch.
+- The capture bridge stamps frames with monotonic audio timestamps. The session controller rejects frames captured before the current media identity was activated.
+- API keys are encrypted with an Android Keystore AES-GCM key; they are not written to diagnostics.
+- The subtitle path consumes `serverContent.outputTranscription.text`. Gemini's generated 24 kHz speech audio is intentionally ignored because this product renders text subtitles, not translated voice playback.
+- The target language code is `zh-Hans` (Simplified Chinese); source language detection remains automatic.
+
+The legacy `:app`, `:core`, and `:desktop` modules are being removed from the active Gradle build after the new application passes its complete build. They are not dependencies of the new application.
