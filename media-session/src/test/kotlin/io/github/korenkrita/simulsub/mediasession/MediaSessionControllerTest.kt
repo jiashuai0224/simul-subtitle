@@ -91,4 +91,39 @@ class MediaSessionControllerTest {
         assertTrue(events.received.isEmpty())
         controller.close()
     }
+
+    @Test fun transientTransportFailureReconnectsWithoutChangingMediaEpoch() {
+        val engines = mutableListOf<FakeEngine>()
+        val controller = MediaSessionController(LiveTranslationEngineFactory {
+            FakeEngine().also { engines += it }
+        })
+        val events = Events()
+        val token = controller.start(MediaKey("live-room"), GeminiLiveConfig("test-key"), events)
+        engines.single().emit(GeminiLiveEvent.Failed("WEBSOCKET", "network lost", token))
+        assertTrue(engines.single().closed)
+        assertTrue(controller.sendPcm16kMono(byteArrayOf(1, 2, 3)))
+        Thread.sleep(800)
+
+        assertEquals(2, engines.size)
+        assertEquals(token, engines.last().token)
+        assertEquals(token, controller.activeSession())
+        assertEquals(1, engines.last().sent.size)
+        controller.close()
+    }
+
+    @Test fun invalidConfigurationFailureDoesNotLoopReconnect() {
+        val engines = mutableListOf<FakeEngine>()
+        val controller = MediaSessionController(LiveTranslationEngineFactory {
+            FakeEngine().also { engines += it }
+        })
+        val events = Events()
+        val token = controller.start(MediaKey("video"), GeminiLiveConfig("test-key"), events)
+        engines.single().emit(GeminiLiveEvent.Failed("1007", "unsupported setup", token))
+        Thread.sleep(700)
+        assertEquals(1, engines.size)
+        assertTrue(engines.single().closed)
+        assertEquals(token, controller.activeSession())
+        controller.close()
+    }
+
 }
