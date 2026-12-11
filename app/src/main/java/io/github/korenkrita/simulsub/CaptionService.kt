@@ -201,7 +201,7 @@ class CaptionService : Service(), SessionHost {
                 running = false
                 throw e
             }
-            reader = Thread(::captureLoop, "simulsub-audio-capture").also { it.start() }
+            reader = Thread({ captureLoop() }, "simulsub-audio-capture").also { it.start() }
         }
 
         fun subscribe(): AudioSource {
