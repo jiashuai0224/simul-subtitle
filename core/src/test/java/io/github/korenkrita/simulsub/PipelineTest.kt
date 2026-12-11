@@ -12,6 +12,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class PipelineTest {
+    @Test
+    fun draftGrowthCountsRepeatedLettersAndWords() {
+        assertEquals(15, draftGrowthChars("the three", "the three three more people"))
+    }
+
+    @Test
+    fun draftGrowthCountsCorrectionsAfterTheStablePrefix() {
+        assertEquals(7, draftGrowthChars("good morning everyone", "good morning every day"))
+    }
+
+    @Test
+    fun unchangedOrRegressiveDraftHasNoGrowth() {
+        assertEquals(0, draftGrowthChars("hello there", "hello there"))
+        assertEquals(0, draftGrowthChars("hello there", "hello"))
+    }
+
     /** The "audio" encodes its text as sample count, so the test can tell jobs apart. */
     private class FakeAsr(val delayMs: Long = 0) : Asr {
         override fun recognize(samples: FloatArray): String {
