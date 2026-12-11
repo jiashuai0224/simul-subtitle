@@ -157,7 +157,7 @@ class PipelineTest {
         assertTrue("final was not delivered", done.await(3, TimeUnit.SECONDS))
         p.stop(); p.awaitStopped()
         assertEquals(listOf(2L), out.map { it.segmentId })
-        assertEquals(listOf("ja100"), mt.order)
+        assertEquals(listOf("ja100"), mt.calls.map { source(it) })
     }
 
     @Test
