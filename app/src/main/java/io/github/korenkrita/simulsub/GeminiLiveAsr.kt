@@ -259,7 +259,7 @@ class GeminiLiveAsr(
                 synchronized(audioLock) {
                     ready = true
                     while (pendingAudio.isNotEmpty()) {
-                        val next = pendingAudio.peekFirst()
+                        val next = pendingAudio.peekFirst() ?: break
                         if (!sendPcm(source, next)) {
                             ready = false
                             flushFailed = true
