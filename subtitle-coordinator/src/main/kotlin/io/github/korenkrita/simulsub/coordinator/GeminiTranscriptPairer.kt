@@ -32,11 +32,14 @@ class GeminiTranscriptPairer(
     private var segmentId = SegmentId("segment-0")
 
     @Synchronized
-    fun activate(token: SessionToken): List<CoordinatorEffect> {
+    fun activate(
+        token: SessionToken,
+        restoredSegments: List<io.github.korenkrita.simulsub.domain.SubtitleSegment> = emptyList(),
+    ): List<CoordinatorEffect> {
         activeToken = token
-        nextSequence = 0
+        nextSequence = (restoredSegments.maxOfOrNull { it.sequence } ?: -1L) + 1L
         resetTurn()
-        return coordinator.activate(token)
+        return coordinator.activate(token, restoredSegments)
     }
 
     @Synchronized
