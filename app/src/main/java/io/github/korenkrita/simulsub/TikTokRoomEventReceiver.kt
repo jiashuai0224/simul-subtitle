@@ -17,6 +17,8 @@ class TikTokRoomEventReceiver : BroadcastReceiver() {
             "LIVE_FRAGMENT_HIDDEN" -> false
             else -> return
         }
+        // Do not start a non-foreground capture service when SimulSub is not active.
+        if (!CaptionService.running) return
         val service = Intent(context, CaptionService::class.java)
             .setAction(CaptionService.ACTION_ROOM_EVENT)
             .putExtra(CaptionService.EXTRA_ROOM_ACTIVE, active)
