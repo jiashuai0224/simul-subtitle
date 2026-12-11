@@ -131,6 +131,15 @@ class SubtitleForegroundService : Service() {
         try {
             monitor?.start()
             runtimeStarted = true
+            running = true
+            if (mediaPrefs.getBoolean(PREF_HOOK_ACTIVE, false)) {
+                handleHookMediaEvent(
+                    Intent(ACTION_HOOK_MEDIA_CHANGED)
+                        .putExtra(HookMediaEventReceiver.EXTRA_PACKAGE_NAME, "com.zhiliaoapp.musically")
+                        .putExtra(HookMediaEventReceiver.EXTRA_ROOM_ID, mediaPrefs.getString(PREF_HOOK_ROOM_ID, "room-1"))
+                        .putExtra(HookMediaEventReceiver.EXTRA_ACTIVE, true)
+                )
+            }
         } catch (t: Throwable) {
             Log.e(TAG, "Unable to monitor Android media sessions", t)
             stopRuntime()
@@ -231,6 +240,7 @@ class SubtitleForegroundService : Service() {
 
     private fun stopRuntime() {
         if (!runtimeStarted && bridge == null && projection == null) return
+        running = false
         monitor?.stop()
         monitor = null
         hookMediaActive = false
@@ -257,6 +267,9 @@ class SubtitleForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        @Volatile var running: Boolean = false
+            private set
+
         const val ACTION_START = "io.github.korenkrita.simulsub.action.START"
         const val ACTION_STOP = "io.github.korenkrita.simulsub.action.STOP"
         const val ACTION_HOOK_MEDIA_CHANGED = "io.github.korenkrita.simulsub.action.HOOK_MEDIA_CHANGED_INTERNAL"
@@ -267,5 +280,7 @@ class SubtitleForegroundService : Service() {
         private const val CHANNEL_ID = "simulsub_translation"
         private const val NOTIFICATION_ID = 4107
         private const val PREF_LAST_MEDIA_KEY = "last_media_key"
+        private const val PREF_HOOK_ACTIVE = "hookLiveActive"
+        private const val PREF_HOOK_ROOM_ID = "hookRoomId"
     }
 }
