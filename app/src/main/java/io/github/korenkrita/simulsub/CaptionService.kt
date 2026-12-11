@@ -90,24 +90,26 @@ class CaptionService : Service(), SessionHost {
             override fun onStop() { stopSelf() } // user revoked sharing
         }, main)
         projection = p
-        // Start the one service-owned recorder before model loading; its bounded ring buffer bridges startup too.
+        // A manual Start captures immediately. In global-auto mode, keep the recorder idle until an
+        // eligible media session actually enters PLAYING; a previously observed TikTok LIVE takes priority.
+        val liveAlreadyVisible = getSharedPreferences("jpsub", Context.MODE_PRIVATE)
+            .getBoolean("hookLiveActive", false)
+        val waitingForAutomaticVideo = prefs.autoVideoCapture && !liveAlreadyVisible
+        roomActive = !waitingForAutomaticVideo
         runCatching { ensureAudioCapture(p) }
             .onFailure { Log.w(TAG, "early playback capture start failed; will retry with the session", it) }
         running = true
-        MediaSessionListenerService.refreshIfConnected()
         showOverlay()
-        // The user's explicit Start action is manual video mode unless the Hook already observed a
-        // TikTok LIVE room before capture started. The saved state is updated by the receiver even while
-        // this foreground service is not running.
-        roomActive = true
-        val liveAlreadyVisible = getSharedPreferences("jpsub", Context.MODE_PRIVATE)
-            .getBoolean("hookLiveActive", false)
         if (liveAlreadyVisible) {
             contentSessions.activate(ContentMode.LIVE, ContentIdentity("com.ss.android.ugc.aweme", "live-room"))
+        } else if (prefs.autoVideoCapture) {
+            // NONE is intentional: no transcript or audio is buffered before media playback starts.
+            audioCapture?.resetForRoomChange(active = false)
         } else {
             contentSessions.activate(ContentMode.VIDEO_MANUAL, ContentIdentity("manual", "manual-start"))
+            startCaptionSession()
         }
-        startCaptionSession()
+        MediaSessionListenerService.refreshIfConnected()
         return START_NOT_STICKY
     }
 
@@ -578,9 +580,18 @@ class CaptionService : Service(), SessionHost {
     private fun handleAutoModeChanged() {
         if (!running || contentSessions.current().mode == ContentMode.LIVE) return
         if (prefs.autoVideoCapture) {
+            if (contentSessions.current().mode == ContentMode.VIDEO_MANUAL)
+                deactivateContent(ContentMode.VIDEO_MANUAL)
             MediaSessionListenerService.refreshIfConnected()
-        } else if (contentSessions.current().mode == ContentMode.VIDEO_AUTO) {
-            lastMediaIdentity?.let { activateVideoContent(it, automatic = false) }
+        } else {
+            if (contentSessions.current().mode == ContentMode.VIDEO_AUTO) {
+                activateVideoContent(lastMediaIdentity ?: ContentIdentity("manual", "manual-start"), automatic = false)
+            } else if (!contentSessions.current().active) {
+                roomActive = true
+                contentSessions.activate(ContentMode.VIDEO_MANUAL, ContentIdentity("manual", "manual-start"))
+                audioCapture?.resetForRoomChange(active = true)
+                restartCaptionSession()
+            }
         }
     }
 
