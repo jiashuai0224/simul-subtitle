@@ -13,5 +13,6 @@ enum class CommitOutcome {
 interface SubtitleRepository {
     fun commit(segment: SubtitleSegment): CommitOutcome
     fun loadCommitted(sessionId: SessionId): List<SubtitleSegment>
+    fun loadMediaHistory(mediaKey: MediaKey): List<SubtitleSegment>
     fun clearMediaHistory(mediaKey: MediaKey)
 }
