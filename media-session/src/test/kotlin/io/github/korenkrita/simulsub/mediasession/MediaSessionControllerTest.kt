@@ -114,6 +114,32 @@ class MediaSessionControllerTest {
         controller.close()
     }
 
+    @Test fun reconnectBufferSurvivesASecondFailureBeforeSetupCompletes() {
+        val engines = mutableListOf<FakeEngine>()
+        val controller = MediaSessionController(LiveTranslationEngineFactory {
+            FakeEngine().also { engines += it }
+        })
+        val events = Events()
+        val token = controller.start(MediaKey("unstable-room"), GeminiLiveConfig("test-key"), events)
+
+        engines.single().emit(GeminiLiveEvent.Failed("WEBSOCKET", "first disconnect", token))
+        val buffered = byteArrayOf(7, 8, 9)
+        assertTrue(controller.sendPcm16kMono(buffered))
+        Thread.sleep(800)
+
+        assertEquals(2, engines.size)
+        assertTrue("audio must remain in the controller until setup completes", engines[1].sent.isEmpty())
+        engines[1].emit(GeminiLiveEvent.Failed("WEBSOCKET", "setup connection lost", token))
+        Thread.sleep(1_200)
+
+        assertEquals(3, engines.size)
+        assertTrue("failed reconnect must not consume buffered audio", engines[2].sent.isEmpty())
+        engines[2].emit(GeminiLiveEvent.Ready(token))
+        assertEquals(1, engines[2].sent.size)
+        assertArrayEquals(buffered, engines[2].sent.single())
+        controller.close()
+    }
+
     @Test fun reconnectReusesTheLatestGeminiSessionHandle() {
         val engines = mutableListOf<FakeEngine>()
         val controller = MediaSessionController(LiveTranslationEngineFactory {
