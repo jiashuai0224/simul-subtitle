@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">SimulSub</string>
+    <string name="app_name">同传字幕</string>
     <string name="app_description">SimulSub live subtitles and TikTok LIVE room detection</string>
 </resources>
