@@ -94,10 +94,17 @@ class CaptionService : Service(), SessionHost {
             .onFailure { Log.w(TAG, "early playback capture start failed; will retry with the session", it) }
         running = true
         showOverlay()
-        // The user's explicit Start action is the manual video mode by default. A TikTok Hook event
-        // upgrades it to LIVE; an eligible media-session event upgrades it to automatic video mode.
+        // The user's explicit Start action is manual video mode unless the Hook already observed a
+        // TikTok LIVE room before capture started. The saved state is updated by the receiver even while
+        // this foreground service is not running.
         roomActive = true
-        contentSessions.activate(ContentMode.VIDEO_MANUAL, ContentIdentity("manual", "manual-start"))
+        val liveAlreadyVisible = getSharedPreferences("jpsub", Context.MODE_PRIVATE)
+            .getBoolean("hookLiveActive", false)
+        if (liveAlreadyVisible) {
+            contentSessions.activate(ContentMode.LIVE, ContentIdentity("com.ss.android.ugc.aweme", "live-room"))
+        } else {
+            contentSessions.activate(ContentMode.VIDEO_MANUAL, ContentIdentity("manual", "manual-start"))
+        }
         startCaptionSession()
         return START_NOT_STICKY
     }
