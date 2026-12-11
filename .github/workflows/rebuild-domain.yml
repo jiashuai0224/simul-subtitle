@@ -1,4 +1,4 @@
-name: Rebuild architecture tests v15
+name: Rebuild architecture tests v16
 
 on:
   push:
