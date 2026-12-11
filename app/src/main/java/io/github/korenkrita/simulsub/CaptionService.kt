@@ -82,6 +82,9 @@ class CaptionService : Service(), SessionHost {
             override fun onStop() { stopSelf() } // user revoked sharing
         }, main)
         projection = p
+        // Start the one service-owned recorder before model loading; its bounded ring buffer bridges startup too.
+        runCatching { ensureAudioCapture(p) }
+            .onFailure { Log.w(TAG, "early playback capture start failed; will retry with the session", it) }
         running = true
         showOverlay()
         roomActive = true
@@ -146,14 +149,16 @@ class CaptionService : Service(), SessionHost {
     @SuppressLint("MissingPermission") // checked in MainActivity
     override fun openAudio(log: SessionLog?): AudioSource {
         val p = projection ?: error("屏幕共享已结束")
-        val capture = synchronized(audioCaptureLock) {
+        return ensureAudioCapture(p).subscribe()
+    }
+
+    private fun ensureAudioCapture(p: MediaProjection): PersistentAudioCapture =
+        synchronized(audioCaptureLock) {
             audioCapture ?: PersistentAudioCapture(p).also {
                 audioCapture = it
                 it.start()
             }
         }
-        return capture.subscribe()
-    }
 
     /**
      * One service-owned AudioRecord and one reader thread for the entire screen-capture lifetime.
