@@ -3,6 +3,7 @@ package io.github.korenkrita.simulsub.hook;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.media.AudioTrack;
+import android.media.AudioFormat;
 import android.os.SystemClock;
 
 import java.io.BufferedOutputStream;
@@ -47,8 +48,9 @@ final class HookPcmSocketClient {
     static void offerShorts(AudioTrack track, short[] source, int offset, int length) {
         if (!started || source == null || length <= 0) return;
         try {
+            if (track.getAudioFormat() != AudioFormat.ENCODING_PCM_16BIT) return;
             int rate = track.getSampleRate();
-            int channels = Math.max(1, Math.min(2, track.getChannelCount()));
+            int channels = Math.max(1, Math.min(8, track.getChannelCount()));
             if (rate < 8000 || rate > 192000 || length < channels) return;
             int samples = length / channels;
             int outputCount = Math.max(1, (int) (((long) samples * TARGET_RATE) / rate));
@@ -74,8 +76,9 @@ final class HookPcmSocketClient {
     static void offerBytes(AudioTrack track, byte[] source, int offset, int length) {
         if (!started || source == null || length < 2) return;
         try {
+            if (track.getAudioFormat() != AudioFormat.ENCODING_PCM_16BIT) return;
             int rate = track.getSampleRate();
-            int channels = Math.max(1, Math.min(2, track.getChannelCount()));
+            int channels = Math.max(1, Math.min(8, track.getChannelCount()));
             int sampleCount = length / (2 * channels);
             if (rate < 8000 || rate > 192000 || sampleCount <= 0) return;
             short[] samples = new short[sampleCount * channels];
@@ -110,7 +113,9 @@ final class HookPcmSocketClient {
     private static int downmix(short[] source, int offset, int frame, int channels) {
         int base = offset + frame * channels;
         if (channels == 1) return source[base];
-        return (source[base] + source[base + 1]) / 2;
+        int sum = 0;
+        for (int channel = 0; channel < channels; channel++) sum += source[base + channel];
+        return sum / channels;
     }
 
     private static void append(byte[] bytes) {
