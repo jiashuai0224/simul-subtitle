@@ -95,16 +95,19 @@ class CaptionService : Service(), SessionHost {
     override val endHint = "点字幕再点 ✕ 结束"
 
     override fun loadModels(asrThreads: Int): SpeechModels {
-        val vad = SileroProb(assets)
-        val localAsr = runCatching { SherpaAsr(assets, asrThreads) }.getOrElse { vad.release(); throw it }
         return object : SpeechModels {
-            override val asr: Asr = localAsr
-            override fun vadProb(frame: FloatArray) = vad.prob(frame)
+            // Pipeline requires an Asr instance for its desktop/offline path. Android cloud-only
+            // sessions never submit local jobs, so this stub is deliberately never invoked.
+            override val asr: Asr = object : Asr {
+                override fun recognize(samples: FloatArray): String = ""
+            }
+            override val cloudAsrOnly = true
+            override fun vadProb(frame: FloatArray) = 0f
             override fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? =
                 prefs.geminiAsrKey?.takeIf { it.isNotBlank() }?.let {
                     GeminiLiveAsr(it, prefs.geminiAsrModel, listener)
                 }
-            override fun release() { localAsr.release(); vad.release() }
+            override fun release() = Unit
         }
     }
 
