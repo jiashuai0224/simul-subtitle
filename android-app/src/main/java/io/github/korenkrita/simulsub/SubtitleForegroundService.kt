@@ -135,9 +135,9 @@ class SubtitleForegroundService : Service() {
             if (mediaPrefs.getBoolean(PREF_HOOK_ACTIVE, false)) {
                 handleHookMediaEvent(
                     Intent(ACTION_HOOK_MEDIA_CHANGED)
-                        .putExtra(HookMediaEventReceiver.EXTRA_PACKAGE_NAME, "com.zhiliaoapp.musically")
-                        .putExtra(HookMediaEventReceiver.EXTRA_ROOM_ID, mediaPrefs.getString(PREF_HOOK_ROOM_ID, "room-1"))
-                        .putExtra(HookMediaEventReceiver.EXTRA_ACTIVE, true)
+                        .putExtra(TikTokRoomEventReceiver.EXTRA_PACKAGE_NAME, "com.zhiliaoapp.musically")
+                        .putExtra(TikTokRoomEventReceiver.EXTRA_ROOM_ID, mediaPrefs.getString(PREF_HOOK_ROOM_ID, "room-1"))
+                        .putExtra(TikTokRoomEventReceiver.EXTRA_ACTIVE, true)
                 )
             }
         } catch (t: Throwable) {
@@ -149,9 +149,9 @@ class SubtitleForegroundService : Service() {
 
     private fun handleHookMediaEvent(intent: Intent) {
         if (!runtimeStarted) return
-        val packageName = intent.getStringExtra(HookMediaEventReceiver.EXTRA_PACKAGE_NAME).orEmpty()
-        val roomId = intent.getStringExtra(HookMediaEventReceiver.EXTRA_ROOM_ID).orEmpty()
-        val active = intent.getBooleanExtra(HookMediaEventReceiver.EXTRA_ACTIVE, true)
+        val packageName = intent.getStringExtra(TikTokRoomEventReceiver.EXTRA_PACKAGE_NAME).orEmpty()
+        val roomId = intent.getStringExtra(TikTokRoomEventReceiver.EXTRA_ROOM_ID).orEmpty()
+        val active = intent.getBooleanExtra(TikTokRoomEventReceiver.EXTRA_ACTIVE, true)
         val activeBridge = bridge ?: return
         val activeListener = listener ?: return
         if (active && packageName.isNotBlank()) {
