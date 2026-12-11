@@ -117,10 +117,11 @@ class GeminiLiveTranslate(
                 if (socket === webSocket && running.get()) {
                     ready = false
                     socket = null
-                    diagnostic("socket_failure code=${response?.code ?: -1} type=${t.javaClass.simpleName}")
+                    val httpCode = response?.code ?: -1
+                    diagnostic("socket_failure code=$httpCode type=${t.javaClass.simpleName}")
                     flushAsFinal()
-                    if (response?.code in 400..499 && response?.code != 429) {
-                        listener.onError("Gemini Live Translate 连接错误 ${response?.code}")
+                    if (httpCode in 400..499 && httpCode != 429) {
+                        listener.onError("Gemini Live Translate 连接错误 $httpCode")
                     } else {
                         scheduleReconnect("network failure")
                     }
