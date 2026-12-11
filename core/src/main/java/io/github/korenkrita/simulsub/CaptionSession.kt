@@ -558,10 +558,49 @@ class CaptionSession(private val host: SessionHost) {
         var nextLiveSegmentId = 0L
         var liveRevision = 0
         var liveInterim = ""
+        var pendingLiveFinal = ""
+        var pendingLiveSince = 0L
+        var pendingLiveTimer: AutoCloseable? = null
         var liveAudioEndAt = 0L
         var liveAudioSamples = 0L
         var liveEstimated = true
         var liveForClose: LiveAsr? = null
+
+        fun clearLiveTimer() {
+            pendingLiveTimer?.close()
+            pendingLiveTimer = null
+        }
+        fun resetLiveSegment() {
+            clearLiveTimer()
+            pendingLiveFinal = ""
+            pendingLiveSince = 0L
+            liveInterim = ""
+            liveSegmentId = 0L
+            liveRevision = 0
+            liveAudioSamples = 0L
+            localCache.clear()
+            cachedSamples = 0L
+        }
+        fun flushLiveFinal(reason: String) {
+            val assembled = LiveTranscriptText.merge(pendingLiveFinal, liveInterim).trim()
+            if (assembled.isEmpty()) return
+            if (liveSegmentId == 0L) liveSegmentId = ++nextLiveSegmentId
+            liveRevision++
+            val accepted = pl.submitRecognizedText(assembled, true, liveSegmentId, liveRevision,
+                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
+            log?.write(mapOf("ev" to "live_fragment_flushed", "seg" to liveSegmentId,
+                "rev" to liveRevision, "chars" to assembled.length, "reason" to reason, "accepted" to accepted,
+                "buffer_ms" to if (pendingLiveSince > 0L) (monoMs() - pendingLiveSince).coerceAtLeast(0) else 0L))
+            resetLiveSegment()
+        }
+        fun scheduleLiveFinalFlush() {
+            clearLiveTimer()
+            pendingLiveTimer = host.postDelayed({
+                synchronized(callbackLock) {
+                    if (pendingLiveFinal.isNotBlank() && !localFallback.get()) flushLiveFinal("join_timeout")
+                }
+            }, LIVE_FRAGMENT_JOIN_MS)
+        }
         fun flushLocalCache() {
             val replay = synchronized(callbackLock) {
                 localCache.toList().also { localCache.clear(); cachedSamples = 0L }
@@ -575,10 +614,12 @@ class CaptionSession(private val host: SessionHost) {
                         val value = text.trim()
                         if (value.isEmpty() || localFallback.get()) return
                         synchronized(callbackLock) {
+                            clearLiveTimer()
                             if (liveSegmentId == 0L) liveSegmentId = ++nextLiveSegmentId
                             liveRevision++
                             liveInterim = value
-                            pl.submitRecognizedText(value, false, liveSegmentId, liveRevision,
+                            val visible = LiveTranscriptText.merge(pendingLiveFinal, value)
+                            pl.submitRecognizedText(visible, false, liveSegmentId, liveRevision,
                                 liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
                         }
                     }
@@ -586,37 +627,45 @@ class CaptionSession(private val host: SessionHost) {
                         val value = text.trim()
                         if (value.isEmpty() || localFallback.get()) return
                         synchronized(callbackLock) {
+                            clearLiveTimer()
                             if (liveSegmentId == 0L) liveSegmentId = ++nextLiveSegmentId
-                            liveRevision++
-                            pl.submitRecognizedText(value, true, liveSegmentId, liveRevision,
-                                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
+                            // Gemini final messages may contain only the newly confirmed tail, while the
+                            // previous interim is a rolling snapshot. Merge both before replacing the draft.
+                            val assembled = LiveTranscriptText.merge(
+                                LiveTranscriptText.merge(pendingLiveFinal, liveInterim), value)
+                            pendingLiveFinal = assembled
                             liveInterim = ""
                             localCache.clear()
                             cachedSamples = 0L
-                            liveSegmentId = 0L
-                            liveRevision = 0
-                            liveAudioSamples = 0L
+                            if (pendingLiveSince == 0L) pendingLiveSince = monoMs()
+                            if (LiveTranscriptText.shouldFlush(assembled)) {
+                                flushLiveFinal(if (LiveTranscriptText.isSentenceComplete(assembled)) "sentence_boundary" else "max_chars")
+                            } else {
+                                log?.write(mapOf("ev" to "live_fragment_buffered", "seg" to liveSegmentId,
+                                    "chars" to assembled.length, "reason" to "incomplete_sentence"))
+                                scheduleLiveFinalFlush()
+                            }
                         }
                     }
                     override fun onTurnComplete() {
                         if (localFallback.get()) return
                         synchronized(callbackLock) {
                             if (liveInterim.isNotBlank()) {
-                                if (liveSegmentId == 0L) liveSegmentId = ++nextLiveSegmentId
-                                liveRevision++
-                                pl.submitRecognizedText(liveInterim, true, liveSegmentId, liveRevision,
-                                    liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
+                                pendingLiveFinal = LiveTranscriptText.merge(pendingLiveFinal, liveInterim)
+                                liveInterim = ""
+                                localCache.clear()
+                                cachedSamples = 0L
+                                if (pendingLiveSince == 0L) pendingLiveSince = monoMs()
+                            }
+                            if (pendingLiveFinal.isNotBlank()) {
+                                scheduleLiveFinalFlush()
                             } else {
                                 // A completed cloud turn with no usable text is an empty-result fallback:
                                 // replay the bounded local VAD cache through the original offline ASR queue.
                                 localCache.forEach { pl.submit(it) }
+                                localCache.clear()
+                                cachedSamples = 0L
                             }
-                            liveInterim = ""
-                            localCache.clear()
-                            cachedSamples = 0L
-                            liveSegmentId = 0L
-                            liveRevision = 0
-                            liveAudioSamples = 0L
                         }
                     }
                     override fun onStatus(message: String) {
@@ -627,6 +676,10 @@ class CaptionSession(private val host: SessionHost) {
                     }
                     override fun onError(message: String) {
                         if (localFallback.compareAndSet(false, true)) {
+                            synchronized(callbackLock) {
+                                if (pendingLiveFinal.isNotBlank() || liveInterim.isNotBlank())
+                                    flushLiveFinal("cloud_error")
+                            }
                             runCatching { liveForClose?.close() }
                             flushLocalCache()
                             setStatus("⚠ 云端识别暂不可用，已切换本地识别：$message")
@@ -700,10 +753,18 @@ class CaptionSession(private val host: SessionHost) {
             if (failed) { src.endReason(); return null }
             seg.flush()
             runCatching { liveClient?.finish() }
+            synchronized(callbackLock) {
+                if (pendingLiveFinal.isNotBlank() || liveInterim.isNotBlank())
+                    flushLiveFinal("capture_end")
+            }
             if (liveClient != null && localFallback.get()) flushLocalCache()
             return src.endReason()
         } finally {
             runCatching { liveForClose?.finish() }
+            synchronized(callbackLock) {
+                if (pendingLiveFinal.isNotBlank() || liveInterim.isNotBlank())
+                    flushLiveFinal(if (stopping) "session_stop" else "capture_cleanup")
+            }
             runCatching { liveForClose?.close() }
             synchronized(cancelLock) { audio = null }
             src.close()
@@ -860,6 +921,8 @@ class CaptionSession(private val host: SessionHost) {
     }
 
     companion object {
+        /** Join incomplete cloud transcript fragments briefly across Gemini turn boundaries. */
+        private const val LIVE_FRAGMENT_JOIN_MS = 850L
         /**
          * Settings a running session takes from the next sentence. BYOK changes as one: "保存" writes its fields and
          * then bumps byokSaved, so a half-saved address or model never becomes a setup. jevKey:* is matched apart.
