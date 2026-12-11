@@ -825,13 +825,17 @@ class CaptionSession(private val host: SessionHost) {
                 setStatus("⚠ Gemini 初始化失败：${it.message}")
             }.getOrNull()
             liveForClose = liveClient
+            if (liveClient == null) {
+                setStatus("⚠ Gemini 语音识别未配置或初始化失败，请检查 Gemini API Key")
+                throw IllegalStateException("Gemini Live ASR unavailable; Android has no local ASR fallback")
+            }
             if (liveClient != null) {
                 // GeminiLiveAsr buffers up to eighteen seconds during the initial handshake; keep local output disabled
                 // until a real connection error so the same speech is never sent through both recognizers.
                 localFallback.set(false)
                 runCatching { liveClient.start() }.onFailure {
                     fallbackLocked.set(true)
-                    localFallback.set(true)
+                    localFallback.set(false)
                     runCatching { liveClient.close() }
                     host.logWarn("Gemini Live ASR start failed", it)
                     setStatus("⚠ Gemini 连接失败，等待云端恢复：${it.message}")
@@ -917,7 +921,7 @@ class CaptionSession(private val host: SessionHost) {
                         if (geminiChunkUsed == geminiChunk.size) {
                             runCatching { liveClient.sendAudio(geminiChunk.copyOf()) }.onFailure {
                                 fallbackLocked.set(true)
-                                localFallback.set(true)
+                                localFallback.set(false)
                                 runCatching { liveClient.close() }
                                 host.logWarn("Gemini audio send failed; awaiting cloud reconnect", it)
                             }
