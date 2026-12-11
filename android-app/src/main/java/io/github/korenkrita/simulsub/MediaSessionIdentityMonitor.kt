@@ -42,8 +42,9 @@ class MediaSessionIdentityMonitor(
         }
     }
 
-    fun refresh() {
+    fun refresh(force: Boolean = false) {
         if (!started) return
+        if (force) lastKey = null
         runCatching { update(manager.getActiveSessions(listenerComponent)) }
     }
 
