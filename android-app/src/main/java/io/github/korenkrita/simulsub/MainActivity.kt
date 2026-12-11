@@ -9,9 +9,12 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.AdapterView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -113,6 +116,54 @@ class MainActivity : ComponentActivity() {
                 status.text = "API Key 已清除"
             }
         }, matchWidth())
+        val appearancePrefs = getSharedPreferences(SubtitleAppearancePrefs.FILE_NAME, MODE_PRIVATE)
+        root.addView(TextView(this).apply {
+            text = "字幕外观"
+            textSize = 18f
+            setPadding(0, dp(18), 0, dp(6))
+        }, matchWidth())
+        root.addView(TextView(this).apply {
+            text = "字体大小"
+            textSize = 13f
+        }, matchWidth())
+        val fontSizes = listOf("14", "16", "18", "20", "22", "24")
+        val fontSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, fontSizes).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            setSelection(fontSizes.indexOf(appearancePrefs.getString(SubtitleAppearancePrefs.FONT_SIZE, "16")).coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                    appearancePrefs.edit().putString(SubtitleAppearancePrefs.FONT_SIZE, fontSizes[position]).apply()
+                }
+            }
+        }
+        root.addView(fontSpinner, matchWidth())
+        root.addView(TextView(this).apply {
+            text = "字体颜色"
+            textSize = 13f
+        }, matchWidth())
+        val colorOptions = listOf(
+            "白色" to "#FFFFFF",
+            "暖黄色" to "#FFE66D",
+            "青色" to "#70E1FF",
+            "绿色" to "#8CFF9A",
+        )
+        val colorSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, colorOptions.map { it.first }).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            val savedColor = appearancePrefs.getString(SubtitleAppearancePrefs.FONT_COLOR, "#FFFFFF")
+            setSelection(colorOptions.indexOfFirst { it.second.equals(savedColor, ignoreCase = true) }.coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                    appearancePrefs.edit().putString(SubtitleAppearancePrefs.FONT_COLOR, colorOptions[position].second).apply()
+                }
+            }
+        }
+        root.addView(colorSpinner, matchWidth())
         root.addView(TextView(this).apply {
             text = "媒体切换会建立新的隔离会话；已完成字幕在重连时保留，切换媒体时按规则清理。音频只在检测到活动媒体会话后送入模型。"
             textSize = 12f
