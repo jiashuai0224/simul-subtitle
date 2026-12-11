@@ -5,6 +5,7 @@ import android.net.LocalSocketAddress;
 import android.media.AudioTrack;
 import android.media.AudioFormat;
 import android.os.SystemClock;
+import android.util.Log;
 
 import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
@@ -25,6 +26,8 @@ final class HookPcmSocketClient {
     private static final int TARGET_RATE = 16000;
     private static final int FRAME_BYTES = 640; // 20 ms, mono PCM16
     private static final int MAX_QUEUE = 64;
+    private static final String TAG = "SimulSubHookPCM";
+    private static volatile boolean firstFrameLogged = false;
 
     private static final ArrayBlockingQueue<byte[]> QUEUE = new ArrayBlockingQueue<>(MAX_QUEUE);
     private static final Object BUFFER_LOCK = new Object();
@@ -138,6 +141,10 @@ final class HookPcmSocketClient {
                     QUEUE.poll();
                     QUEUE.offer(frame);
                 }
+                if (!firstFrameLogged) {
+                    firstFrameLogged = true;
+                    Log.i(TAG, "First normalized 16kHz mono PCM frame queued");
+                }
             }
         }
     }
@@ -149,6 +156,7 @@ final class HookPcmSocketClient {
             try {
                 socket = new LocalSocket();
                 socket.connect(new LocalSocketAddress(SOCKET_NAME, LocalSocketAddress.Namespace.ABSTRACT));
+                Log.i(TAG, "Connected to SimulSub PCM receiver");
                 // A reconnect starts a fresh transport epoch; never replay frames queued before it.
                 QUEUE.clear();
                 synchronized (BUFFER_LOCK) { pendingSize = 0; }
@@ -167,6 +175,7 @@ final class HookPcmSocketClient {
                 Thread.currentThread().interrupt();
                 return;
             } catch (Throwable disconnected) {
+                Log.d(TAG, "PCM receiver unavailable; retrying: " + disconnected.getClass().getSimpleName());
                 // The companion app may not be running yet. Keep a bounded queue and retry.
             } finally {
                 if (output != null) try { output.close(); } catch (IOException ignored) {}
