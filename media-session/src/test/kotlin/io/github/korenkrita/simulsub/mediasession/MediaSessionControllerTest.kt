@@ -14,11 +14,12 @@ class MediaSessionControllerTest {
         var token: SessionToken? = null
         var listener: GeminiLiveListener? = null
         var closed = false
+        val sent = mutableListOf<ByteArray>()
         override fun connect(token: SessionToken, config: GeminiLiveConfig, listener: GeminiLiveListener) {
             this.token = token
             this.listener = listener
         }
-        override fun sendPcm16kMono(pcm: ByteArray) = !closed && pcm.isNotEmpty()
+        override fun sendPcm16kMono(pcm: ByteArray): Boolean { if (closed || pcm.isEmpty()) return false; sent += pcm.copyOf(); return true }
         override fun close() { closed = true }
         fun emit(event: GeminiLiveEvent) { listener?.onEvent(event) }
     }
@@ -56,6 +57,7 @@ class MediaSessionControllerTest {
         engines.last().emit(GeminiLiveEvent.Ready(second))
         assertEquals(2, events.received.size)
         assertEquals(second, controller.activeSession())
+        controller.close()
     }
 
     @Test fun sameMediaIdentityDoesNotCreateAnotherSession() {
@@ -71,6 +73,7 @@ class MediaSessionControllerTest {
         assertEquals(first, again)
         assertEquals(1, created)
         assertEquals(1, events.changed.size)
+        controller.close()
     }
 
     @Test fun stopInvalidatesTheSessionBeforeClosingEngine() {
@@ -86,5 +89,6 @@ class MediaSessionControllerTest {
         assertNull(controller.activeSession())
         assertEquals(token, events.stopped)
         assertTrue(events.received.isEmpty())
+        controller.close()
     }
 }
