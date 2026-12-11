@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.media.session.MediaSessionManager
 import android.os.Build
@@ -17,7 +18,7 @@ import android.util.Log
  * it only reports playback identity/state to the already-authorized CaptionService.
  */
 class MediaSessionListenerService : NotificationListenerService() {
-    private val seen = mutableMapOf<String, String>()
+    private val callbacks = mutableMapOf<MediaSession.Token, MediaController.Callback>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -40,12 +41,33 @@ class MediaSessionListenerService : NotificationListenerService() {
             Log.w(TAG, "Cannot inspect active media sessions; notification access may be disabled", t)
             return
         }
+        controllers.forEach(::observe)
         val active = controllers.mapNotNull(::snapshot)
             .filter { it.state == PlaybackState.STATE_PLAYING }
             .filterNot { it.packageName == packageName }
             .maxByOrNull { it.updatedAt }
         if (active != null) send(active)
         else sendStopped()
+    }
+
+    private fun observe(controller: MediaController) {
+        val token = controller.sessionToken
+        if (callbacks.containsKey(token)) return
+        val callback = object : MediaController.Callback() {
+            override fun onPlaybackStateChanged(state: PlaybackState?) { publishActiveSessions() }
+            override fun onMetadataChanged(metadata: MediaMetadata?) { publishActiveSessions() }
+            override fun onSessionDestroyed() {
+                callbacks.remove(token)?.let { runCatching { controller.unregisterCallback(it) } }
+                publishActiveSessions()
+            }
+        }
+        callbacks[token] = callback
+        runCatching { controller.registerCallback(callback) }
+    }
+
+    override fun onListenerDisconnected() {
+        callbacks.clear()
+        super.onListenerDisconnected()
     }
 
     private fun snapshot(controller: MediaController): MediaSnapshot? {
