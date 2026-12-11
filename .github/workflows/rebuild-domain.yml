@@ -1,0 +1,26 @@
+name: Rebuild domain tests
+
+on:
+  push:
+    branches:
+      - rebuild/gemini4-live-translation
+  pull_request:
+    branches:
+      - rebuild/gemini4-live-translation
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  domain-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run new architecture unit tests
+        run: ./gradlew --no-daemon :domain:test :subtitle-coordinator:test
