@@ -23,7 +23,7 @@ fun interface GeminiLiveListener {
 
 data class GeminiLiveConfig(
     val apiKey: String,
-    val targetLanguageCode: String = "zh-CN",
+    val targetLanguageCode: String = "zh",
     val systemInstruction: String = "Automatically identify the spoken source language and translate the speech into Simplified Chinese. Preserve names and meaning. Do not add explanations.",
     val connectTimeoutMillis: Long = 15_000,
 ) {
