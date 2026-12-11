@@ -815,7 +815,7 @@ class MainActivity : Activity() {
         box.addView(hint("设置后，Gemini Live 将作为主语音识别引擎，实时音频会发送到 Google；连接失败时自动回退到本地 ReazonSpeech。模型在云端运行，无需下载或额外打包模型文件。API Key 使用 Android Keystore 加密保存在本机，不写入诊断日志。"))
 
         box = group(root, "普通视频自动模式")
-        switchRow(box, "自动识别正在播放的视频", "开启后，在你已启动字幕并授权通知访问时，自动跟随系统可识别的媒体会话。切换到不同视频会清空当前字幕和会话历史；暂停同一视频不会清空。部分应用不提供媒体标题/媒体 ID，或禁止系统捕获音频时，无法自动识别或翻译。", prefs.autoVideoCapture) { enabled ->
+        switchRow(box, "自动识别正在播放的视频", "开启后会引导你授予通知访问和系统音频捕获授权。服务运行期间，符合条件的视频开始播放时自动开始识别翻译；切换到不同视频会清空当前字幕和会话历史，暂停同一视频不会清空。部分应用不提供媒体标题/媒体 ID，或禁止系统捕获音频时，无法自动识别或翻译。", prefs.autoVideoCapture) { enabled ->
             prefs.autoVideoCapture = enabled
             if (CaptionService.running) {
                 startService(Intent(this, CaptionService::class.java).setAction(CaptionService.ACTION_AUTO_MODE_CHANGED))
