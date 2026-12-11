@@ -38,6 +38,23 @@ class LiveTranscriptTextTest {
         assertEquals("梁某已经失去意识", LiveTranscriptText.merge("梁某已经", "失去意识"))
     }
 
+    @Test fun splitsLongTranscriptAtSentenceBoundariesWithoutLosingWords() {
+        val source = "The first sentence explains the problem. The second sentence gives more details. The final sentence describes the result."
+        val parts = LiveTranscriptText.splitLongFinal(source, 48)
+        assertTrue(parts.size > 1)
+        assertEquals(source.filter { it.isLetterOrDigit() }.lowercase(),
+            parts.joinToString("").filter { it.isLetterOrDigit() }.lowercase())
+        assertTrue(parts.all { it.length <= 48 })
+    }
+
+    @Test fun splitsUnpunctuatedEnglishAtWordBoundaries() {
+        val source = "the youngest suspect was twelve years old at the time of the attack"
+        val parts = LiveTranscriptText.splitLongFinal(source, 24)
+        assertTrue(parts.size > 1)
+        assertEquals(source.replace(" ", ""), parts.joinToString("").replace(" ", ""))
+        assertTrue(parts.dropLast(1).all { it.last().isLetterOrDigit() })
+    }
+
     @Test fun recognizesSentenceBoundariesAndLongFallback() {
         assertTrue(LiveTranscriptText.isSentenceComplete("Hadi."))
         assertTrue(LiveTranscriptText.isSentenceComplete("为什么？"))
