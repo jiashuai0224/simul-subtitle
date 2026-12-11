@@ -70,6 +70,20 @@ class LiveInterimSegmenterTest {
     }
 
     @Test
+    fun aCumulativeFinalAfterMultipleInterimCommitsStripsTheEntireCommittedPrefix() {
+        val segmenter = LiveInterimSegmenter()
+        val first = "All right you guys kicking it off"
+        val second = "with some iPad fifth gen"
+        val third = "do you have that little sheet"
+        segmenter.commit(first)
+        segmenter.commit(second)
+        segmenter.commit(third)
+
+        assertEquals("never that piece of paper", segmenter.stripRepeatedFinal(
+            "$first $second $third never that piece of paper"))
+    }
+
+    @Test
     fun aFinalDeltaThatRepeatsOnlyTheCommittedTailDropsTheOverlap() {
         val segmenter = LiveInterimSegmenter()
         segmenter.commit("前面已经确认的内容全然増えてなかった")
