@@ -674,9 +674,9 @@ class CaptionSession(private val host: SessionHost) {
                                 if (pendingLiveSince == 0L) pendingLiveSince = monoMs()
                             }
                             if (pendingLiveFinal.isNotBlank()) {
-                                // turnComplete is Gemini's authoritative utterance boundary. Commit now instead
-                                // of waiting for the join timer, which could split a short tail into word captions.
-                                flushLiveFinal("turn_complete")
+                                // Gemini can end one server turn in the middle of a spoken sentence. Keep a short
+                                // cross-turn join window so the next confirmed tail can complete the same caption.
+                                scheduleLiveFinalFlush()
                             } else {
                                 // A completed cloud turn with no usable text is an empty-result fallback:
                                 // replay the bounded local VAD cache through the original offline ASR queue.
