@@ -76,7 +76,7 @@ jobs:
           echo "$MANIFEST_XML" | grep -F "xposedmodule"
           echo "$MANIFEST_XML" | grep -F "xposeddescription"
           echo "$MANIFEST_XML" | grep -F "xposedminversion"
-          echo "$MANIFEST_XML" | grep -F "io.github.korenkrita.simulsub.hook.TikTokHook"
+          unzip -p "$OUT" assets/xposed_init | grep -F "io.github.korenkrita.simulsub.hook.TikTokHook"
       - name: Upload integrated APK
         uses: actions/upload-artifact@v4
         with:
