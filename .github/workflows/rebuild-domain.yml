@@ -1,4 +1,4 @@
-name: Rebuild architecture tests v13
+name: Rebuild architecture tests v14
 
 on:
   push:
@@ -43,4 +43,4 @@ jobs:
       - name: Install Android 35 SDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Compile new Android storage module
-        run: ./gradlew --no-daemon :storage-android:compileDebugKotlin
+        run: ./gradlew --no-daemon :storage-android:compileDebugKotlin :audio-capture-android:compileDebugKotlin
