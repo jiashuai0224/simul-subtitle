@@ -10,7 +10,7 @@ class LiveFinalBatcherTest {
         val batcher = LiveFinalBatcher()
         assertNull(batcher.append("China president lands"))
         assertNull(batcher.append("in New York"))
-        assertEquals("China president lands.", batcher.append("."))
+        assertEquals("China president lands in New York.", batcher.append("."))
         assertNull(batcher.flush())
     }
 
