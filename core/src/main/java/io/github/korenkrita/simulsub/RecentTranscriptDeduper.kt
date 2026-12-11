@@ -1,5 +1,7 @@
 package io.github.korenkrita.simulsub
 
+import java.util.ArrayDeque
+
 /**
  * Suppresses exact cross-turn repeats from a rolling cloud transcript.
  * Only long, exact normalized matches are removed; no fuzzy overlap is guessed.
