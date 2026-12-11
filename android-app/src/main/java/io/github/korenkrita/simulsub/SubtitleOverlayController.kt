@@ -46,10 +46,12 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
         val scroller = object : ScrollView(appContext) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val maxHeight = (resources.displayMetrics.heightPixels * 0.42f).toInt()
-                val limited = MeasureSpec.makeMeasureSpec(
-                    minOf(MeasureSpec.getSize(heightMeasureSpec), maxHeight),
-                    MeasureSpec.getMode(heightMeasureSpec)
-                )
+                val availableHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+                    maxHeight
+                } else {
+                    minOf(MeasureSpec.getSize(heightMeasureSpec), maxHeight)
+                }
+                val limited = MeasureSpec.makeMeasureSpec(availableHeight, MeasureSpec.AT_MOST)
                 super.onMeasure(widthMeasureSpec, limited)
             }
         }.apply {
