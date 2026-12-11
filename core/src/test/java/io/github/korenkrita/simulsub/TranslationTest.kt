@@ -340,6 +340,41 @@ class TranslationTest {
     }
 
     @Test
+    fun aFirstContentTimeoutUsesBackupButRetriesPrimaryAfterShortCooldown() {
+        val now = java.util.concurrent.atomic.AtomicLong(1_000L)
+        val primaryCalls = java.util.concurrent.atomic.AtomicInteger()
+        val backupCalls = java.util.concurrent.atomic.AtomicInteger()
+        val events = java.util.Collections.synchronizedList(ArrayList<Map<String, Any?>>())
+        val primary = object : Mt {
+            override fun translate(prompt: String): MtResult {
+                return if (primaryCalls.incrementAndGet() == 1)
+                    MtResult("", 'f', null, null, firstContentMs = 5_000L, http = 0, error = "no content in 5000ms")
+                else MtResult("Gemini 恢复译文", 'e', 1, 1)
+            }
+            override fun cancel() {}
+        }
+        val backup = object : Mt {
+            override fun translate(prompt: String): MtResult {
+                backupCalls.incrementAndGet()
+                return MtResult("Google 备用译文", 'e', 1, 1)
+            }
+            override fun cancel() {}
+        }
+        val mt = RateLimitFallbackMt(primary, backup, clock = { now.get() }, onEvent = { events.add(it) })
+        val prompt = byokUser("テストです。")
+
+        assertEquals("Google 备用译文", mt.translate(prompt)?.text)
+        assertEquals(1, primaryCalls.get())
+        assertEquals(1, backupCalls.get())
+        assertTrue(events.any { it["ev"] == "mt_fallback_activated" && it["reason"] == "first_content_timeout"
+            && it["cooldown_ms"] == RateLimitFallbackMt.FIRST_CONTENT_FAILURE_COOLDOWN_MS })
+
+        now.addAndGet(RateLimitFallbackMt.FIRST_CONTENT_FAILURE_COOLDOWN_MS + 1)
+        assertEquals("Gemini 恢复译文", mt.translate(prompt)?.text)
+        assertEquals("primary", mt.translate(prompt)?.engine)
+    }
+
+    @Test
     fun backupRateLimitIsNotRetriedAsAGeminiRateLimit() {
         val primary = object : Mt {
             override fun translate(prompt: String) =
