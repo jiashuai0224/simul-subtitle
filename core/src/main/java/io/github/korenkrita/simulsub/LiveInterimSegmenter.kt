@@ -124,7 +124,10 @@ class LiveInterimSegmenter(
         if (snapshot.isEmpty() || prefix.isEmpty()) return snapshot
         val normalizedPrefix = prefix.lowercase().filter { it.isLetterOrDigit() }
         val normalizedSnapshot = snapshot.lowercase().filter { it.isLetterOrDigit() }
-        if (normalizedPrefix.isEmpty() || !normalizedSnapshot.startsWith(normalizedPrefix)) return snapshot
+        if (normalizedPrefix.isEmpty()) return snapshot
+        // A shorter repeated final can arrive after an interim prefix was already committed.
+        if (normalizedPrefix.startsWith(normalizedSnapshot)) return ""
+        if (!normalizedSnapshot.startsWith(normalizedPrefix)) return snapshot
 
         var consumed = 0
         var count = 0
