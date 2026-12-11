@@ -37,7 +37,7 @@ class RecentTranscriptDeduper(
             if (normalized == prefix) return ""
             if (LiveTranscriptText.isSentenceComplete(prefixText) && normalized.length > prefix.length) {
                 val offset = offsetAfterNormalizedChars(current, prefix.length)
-                val suffix = current.substring(offset).trimStart()
+                val suffix = current.substring(offset).trimStart { !it.isLetterOrDigit() }
                 if (suffix.isNotEmpty()) {
                     remember(suffix, normalize(suffix), now)
                     return suffix
