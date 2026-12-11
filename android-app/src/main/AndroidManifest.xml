@@ -32,14 +32,6 @@
                 <action android:name="io.github.korenkrita.simulsub.action.TIKTOK_ROOM_EVENT" />
             </intent-filter>
         </receiver>
-        <receiver
-            android:name=".HookAudioFrameReceiver"
-            android:enabled="true"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="io.github.korenkrita.simulsub.action.HOOK_AUDIO_FRAME" />
-            </intent-filter>
-        </receiver>
         <service
             android:name=".MediaSessionAccessService"
             android:label="SimulSub media session access"
