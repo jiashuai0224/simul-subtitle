@@ -113,4 +113,20 @@ class GeminiTranscriptPairerTest {
         assertEquals(2L, draft.revision)
     }
 
+
+    @Test fun stoppingSessionDiscardsDraftWithoutWritingHistory() {
+        val coordinator = SubtitleCoordinator()
+        val pairer = GeminiTranscriptPairer(coordinator) { 1400L }
+        val active = token()
+        pairer.activate(active)
+        pairer.accept(GeminiLiveEvent.InputTranscript("unfinished", active))
+        pairer.accept(GeminiLiveEvent.OutputTranscript("未完成", active))
+        pairer.stopSession(active)
+
+        assertTrue(coordinator.snapshot().liveSegments.isEmpty())
+        assertTrue(coordinator.snapshot().committedSegments.isEmpty())
+        assertTrue(pairer.accept(GeminiLiveEvent.InputTranscript("late", active)).single()
+            is io.github.korenkrita.simulsub.domain.CoordinatorEffect.Rejected)
+    }
+
 }
