@@ -1,4 +1,4 @@
-name: Rebuild architecture validation v26
+name: Rebuild architecture validation v27
 
 on:
   push:
