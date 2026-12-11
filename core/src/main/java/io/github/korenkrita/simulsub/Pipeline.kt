@@ -156,6 +156,23 @@ class ServiceCall(val ok: Boolean, val http: Int, val error: String?, val limit:
                   val limited: Boolean = limit != null || http == 429)
 
 /**
+ * Count genuinely new recognized characters since the last translated draft.
+ *
+ * ASR drafts are rolling snapshots. Counting only distinct characters undercounts natural
+ * language growth ("the three" → "the three three more people") because repeated letters
+ * are common. Compare the normalized common prefix instead: appended text and corrections
+ * after the first changed character both count as new work.
+ */
+internal fun draftGrowthChars(previous: String, current: String): Int {
+    val a = previous.lowercase().filter { it.isLetterOrDigit() }
+    val b = current.lowercase().filter { it.isLetterOrDigit() }
+    var common = 0
+    val limit = minOf(a.length, b.length)
+    while (common < limit && a[common] == b[common]) common++
+    return (b.length - common).coerceAtLeast(0)
+}
+
+/**
  * Two worker threads (ASR, MT) connected by small queues.
  *
  * "Draft then correct" contract:
@@ -678,11 +695,7 @@ class Pipeline(
      * Characters of [b] that are not in [a]. A draft extends the one before it (measured prefix overlap 0.88), so this
      * is what the translator would newly have to work with, not the length difference (a rewrite can shorten the text).
      */
-    private fun newChars(a: String, b: String): Int {
-        val seen = HashSet<Char>(a.length * 2)
-        for (c in a) seen.add(c)
-        return b.count { it !in seen }
-    }
+    private fun newChars(a: String, b: String): Int = draftGrowthChars(a, b)
 
     private fun judgeLoop() {
         while (running && !failed) {
@@ -946,7 +959,6 @@ class Pipeline(
             }
             val j = takeMatching(mtQueue, { it.q.job.isFinal == finalsOnly }, { it.q.job.isFinal }) ?: continue
             if (!j.q.job.isFinal && skipDisplayDraft()) continue
-            if (!j.q.job.isFinal) synchronized(lock) { sentDraft[j.q.job.segmentId] = j.ja }
             val job = j.q.job
             val queueWaitMs = (clock() - j.asrEndAt).coerceAtLeast(0)
             if (queueWaitMs > maxMtQueueWaitMs) {
@@ -988,6 +1000,9 @@ class Pipeline(
                         "pending_finals" to finalBacklog))
                     continue
                 }
+                // Only advance the growth baseline after this draft has actually won an MT slot.
+                // A draft deferred behind a final was never translated and must not suppress the next one.
+                synchronized(lock) { sentDraft[job.segmentId] = j.ja }
             }
             val r = try {
                 when {
