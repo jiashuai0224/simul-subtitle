@@ -303,9 +303,10 @@ class GeminiLiveAsr(
                     }
                     diagnostic("final_transcript", "chars=${delta.length} totalAudioChunks=$audioChunksSent")
                     finalCommittedPrefix = appendTranscript(finalCommittedPrefix, delta)
-                    finalBatcher.append(delta)?.let { completed ->
-                        diagnostic("final_transcript_batch", "chars=${completed.length}")
-                        listener.onFinal(completed)
+                    val completedBatch = finalBatcher.append(delta)
+                    if (completedBatch != null) {
+                        diagnostic("final_transcript_batch", "chars=${completedBatch.length}")
+                        listener.onFinal(completedBatch)
                     }
                     // A single server message can carry both a confirmed prefix and a newer interim tail.
                     // Prefer an interim snapshot from this message. If it has no interim payload, only reuse
@@ -317,9 +318,9 @@ class GeminiLiveAsr(
                         }.orEmpty()
                     }
                     val remaining = stripCommittedPrefix(carrySnapshot)
-                    // Explicitly retract the old draft when this final consumed the whole hypothesis. The
-                    // session scopes that empty update to the active segment and protects rejected finals.
-                    listener.onInterim(remaining)
+                    // Keep the visible draft while confirmed deltas are being coalesced. Clear it only when
+                    // the batch has actually been delivered; turnComplete clears it after flushing the tail.
+                    if (remaining.isNotEmpty() || completedBatch != null) listener.onInterim(remaining)
                     deliveredFinal = true
                 }
             }
