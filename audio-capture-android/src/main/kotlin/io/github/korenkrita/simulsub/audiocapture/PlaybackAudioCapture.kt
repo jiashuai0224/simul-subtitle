@@ -69,7 +69,10 @@ class PlaybackAudioCapture(
             }
         } catch (t: Throwable) {
             running.set(false)
-            recorder?.let { runCatching { it.release() } }
+            recorder?.let {
+                runCatching { it.stop() }
+                runCatching { it.release() }
+            }
             recorder = null
             listener.onCaptureError(t.message ?: "Unable to start playback capture", t)
             throw t
@@ -96,22 +99,24 @@ class PlaybackAudioCapture(
                 val alignedCount = count - (count % BYTES_PER_SAMPLE)
                 if (alignedCount == 0) continue
                 framesRead += alignedCount / BYTES_PER_SAMPLE
-                val capturedAtMs = if (
+                val capturedAtMs = (if (
                     audioRecord.getTimestamp(timestamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
                 ) {
                     (timestamp.nanoTime +
                         (framesRead - timestamp.framePosition) * NANOS_PER_SECOND / SAMPLE_RATE) / NANOS_PER_MILLI
                 } else {
                     System.nanoTime() / NANOS_PER_MILLI
-                }.coerceAtLeast(0L)
+                }).coerceAtLeast(0L)
                 latestTimestampMs = capturedAtMs
                 if (accepting.get()) {
-                    listener.onFrame(
-                        PcmAudioFrame(
-                            pcm16kMono = buffer.copyOf(alignedCount),
-                            captureTimestampMs = capturedAtMs,
+                    runCatching {
+                        listener.onFrame(
+                            PcmAudioFrame(
+                                pcm16kMono = buffer.copyOf(alignedCount),
+                                captureTimestampMs = capturedAtMs,
+                            )
                         )
-                    )
+                    }.onFailure { listener.onCaptureError(it.message ?: "Audio frame consumer failed", it) }
                 }
             }
         } catch (t: Throwable) {
