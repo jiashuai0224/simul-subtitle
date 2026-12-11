@@ -170,16 +170,23 @@ class GeminiLiveTranslate(
                 reconnect("server goAway")
                 return
             }
-            val content = root.optJSONObject("serverContent") ?: return
-            val input = content.optJSONObject("inputTranscription")?.optString("text").orEmpty()
-            val output = content.optJSONObject("outputTranscription")?.optString("text").orEmpty()
+            // Transcription payloads are normally nested in serverContent; accept the dedicated
+            // top-level transcription message shape too, so a protocol variant cannot silently drop text.
+            val content = root.optJSONObject("serverContent")
+            val inputPayload = content?.optJSONObject("inputTranscription")
+                ?: root.optJSONObject("inputTranscription")
+            val outputPayload = content?.optJSONObject("outputTranscription")
+                ?: root.optJSONObject("outputTranscription")
+            val input = inputPayload?.optString("text").orEmpty()
+            val output = outputPayload?.optString("text").orEmpty()
             if (input.isNotBlank()) inputText = mergeTranscript(inputText, input)
             if (output.isNotBlank()) outputText = mergeTranscript(outputText, output)
+            val turnComplete = content?.optBoolean("turnComplete", false)
+                ?: root.optBoolean("turnComplete", false)
             if (inputText.isNotBlank() && outputText.isNotBlank()) {
-                val complete = content.optBoolean("turnComplete")
-                listener.onTranslated(inputText, outputText, complete)
+                listener.onTranslated(inputText, outputText, turnComplete)
             }
-            if (content.optBoolean("turnComplete")) {
+            if (turnComplete) {
                 inputText = ""
                 outputText = ""
                 listener.onTurnComplete()
