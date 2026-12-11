@@ -195,7 +195,7 @@ class MainActivity : Activity() {
         val sources = Lang.SOURCES
         fun weighted(v: View) = v.apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
         // a running session takes a new language from the next sentence
-        box.addView(weighted(dropdown(sources.map { it?.zh ?: "不确定（日语或英语）" }, sources.indexOf(prefs.sourceLang).coerceAtLeast(0), true, wrap = true) {
+        box.addView(weighted(dropdown(sources.map { it?.zh ?: "自动识别" }, sources.indexOf(prefs.sourceLang).coerceAtLeast(0), true, wrap = true) {
             if (prefs.sourceLang != sources[it]) { prefs.sourceLang = sources[it]; renderTranslate() }
         }).apply { contentDescription = "视频里说的是" })
         box.addView(TextView(this).apply {
@@ -213,7 +213,7 @@ class MainActivity : Activity() {
             else if (prefs.targetLang != targets[it]) { prefs.targetLang = targets[it]; renderTranslate(); main.post { renderLang() } }
         }).apply { contentDescription = "字幕翻译成" })
         findViewById<TextView>(R.id.langHint).text = if (running) "视频里说的语言 → 字幕的语言。字幕运行中，改了从下一句开始生效。"
-            else "视频里说的语言 → 字幕的语言。知道是哪种语言就选上，翻译会更准。"
+            else "视频里说的语言 → 字幕的语言。选择“自动识别”后会自动判断英语、日语等语种，无需手动选择。"
     }
 
     /** 其他（自己填）: a language name typed in, saved with 确定; cancel or a blank name keeps the language in use. */
