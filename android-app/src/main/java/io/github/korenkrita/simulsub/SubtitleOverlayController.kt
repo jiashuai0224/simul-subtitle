@@ -120,8 +120,7 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
             background = panelBackground
             addView(scroller, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
+                LinearLayout.LayoutParams.WRAP_CONTENT
             ))
             addView(handle, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
