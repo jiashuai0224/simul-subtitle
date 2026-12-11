@@ -47,6 +47,7 @@ class GeminiLiveAsr(
     @Volatile private var audioBytesSent = 0L
     @Volatile private var setupSent = false
     private val finalTracker = TranscriptDeltaTracker()
+    private val finalBatcher = LiveFinalBatcher()
     /** Confirmed text already committed during this server turn; interim snapshots may repeat this prefix. */
     private var finalCommittedPrefix = ""
     private var lastInterimSnapshot = ""
@@ -159,7 +160,7 @@ class GeminiLiveAsr(
                     .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                     .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                     .put("prefixPaddingMs", 40)
-                    .put("silenceDurationMs", 500)
+                    .put("silenceDurationMs", 700)
                 val setup = JSONObject()
                     .put("model", model)
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put(
@@ -185,6 +186,7 @@ class GeminiLiveAsr(
                     socket = null
                     // This close is recoverable (the client is still running): preserve the visible
                     // hypothesis as a final before the next socket starts a fresh transcript turn.
+                    flushPendingFinal()
                     listener.onTurnComplete()
                     synchronized(this@GeminiLiveAsr) { resetTranscriptState() }
                     diagnostic("websocket_closed", "code=$code reason=${safeDiagnosticText(reason)} setupSent=$setupSent audioChunks=$audioChunksSent")
@@ -298,7 +300,10 @@ class GeminiLiveAsr(
                     }
                     diagnostic("final_transcript", "chars=${delta.length} totalAudioChunks=$audioChunksSent")
                     finalCommittedPrefix = appendTranscript(finalCommittedPrefix, delta)
-                    listener.onFinal(delta)
+                    finalBatcher.append(delta)?.let { completed ->
+                        diagnostic("final_transcript_batch", "chars=${completed.length}")
+                        listener.onFinal(completed)
+                    }
                     // A single server message can carry both a confirmed prefix and a newer interim tail.
                     // Prefer an interim snapshot from this message. If it has no interim payload, only reuse
                     // the previous snapshot when it demonstrably contains the newly confirmed prefix; otherwise
@@ -338,8 +343,16 @@ class GeminiLiveAsr(
 
     private fun normalize(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
+    private fun flushPendingFinal() {
+        finalBatcher.flush()?.let { completed ->
+            diagnostic("final_transcript_batch", "chars=${completed.length} reason=turn_complete")
+            listener.onFinal(completed)
+        }
+    }
+
     private fun resetTranscriptState() {
         finalTracker.reset()
+        finalBatcher.reset()
         finalCommittedPrefix = ""
         lastInterimSnapshot = ""
     }
