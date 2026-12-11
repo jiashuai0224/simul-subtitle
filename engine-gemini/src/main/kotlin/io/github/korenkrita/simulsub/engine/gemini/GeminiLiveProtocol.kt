@@ -24,6 +24,10 @@ internal object GeminiLiveProtocol {
                 "parts",
                 org.json.JSONArray().put(JSONObject().put("text", config.systemInstruction))
             ))
+            // Enable resumability on the initial session and pass the latest handle on reconnect.
+            .put("sessionResumption", JSONObject().apply {
+                config.resumptionHandle?.takeIf { it.isNotBlank() }?.let { put("handle", it) }
+            })
         return JSONObject().put("setup", setup).toString()
     }
 
@@ -63,7 +67,11 @@ internal object GeminiLiveProtocol {
         val goAway = root.optJSONObject("goAway")
         if (goAway != null) return ParsedMessage.GoAway(goAway.optString("timeLeft").takeIf { it.isNotBlank() })
         val resume = root.optJSONObject("sessionResumptionUpdate")
-        if (resume != null) return ParsedMessage.Resumption(resume.optString("newHandle").takeIf { it.isNotBlank() })
+        if (resume != null) {
+            val resumable = resume.optBoolean("resumable", true)
+            val handle = resume.optString("newHandle").takeIf { it.isNotBlank() }
+            return ParsedMessage.Resumption(if (resumable) handle else null)
+        }
         return ParsedMessage.Ignored
     }
 }
