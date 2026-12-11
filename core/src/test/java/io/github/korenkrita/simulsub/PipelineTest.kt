@@ -179,34 +179,39 @@ class PipelineTest {
     }
 
     @Test
-    fun finalsWaitingMoreThanFiveSecondsAreDroppedWithoutRetry() {
+    fun finalsWaitingMoreThanFiveSecondsAreDroppedWithoutRetryOrOverload() {
         val now = java.util.concurrent.atomic.AtomicLong(1_000L)
         val mt = GateMt()
         val out = Collections.synchronizedList(ArrayList<Caption>())
         val events = Collections.synchronizedList(ArrayList<Map<String, Any?>>())
-        val firstDone = CountDownLatch(1)
+        val overloads = AtomicInteger()
+        val completed = CountDownLatch(2)
         val expired = CountDownLatch(1)
         val p = Pipeline(FakeAsr(), mt, {
             out.add(it)
-            if (it.segmentId == 1L && it.isFinal) firstDone.countDown()
-        }, log = {
+            if (it.isFinal) completed.countDown()
+        }, onOverload = { overloads.incrementAndGet() }, log = {
             events.add(it)
             if (it["ev"] == "mt_queue_expired") expired.countDown()
-        }, judgeEnds = false, clock = { now.get() }, maxMtQueueWaitMs = 5_000L)
+        }, judgeEnds = false, maxPendingAudioMs = 2_000L,
+            clock = { now.get() }, maxMtQueueWaitMs = 5_000L)
         p.start()
         assertTrue(p.submitRecognizedText("first final segment", true, 1, 1, 1_000L, 1_000L))
         assertTrue("first translation did not start", mt.entered.await(2, TimeUnit.SECONDS))
-        assertTrue(p.submitRecognizedText("second final segment", true, 2, 1, 1_000L, 1_000L))
+        assertTrue(p.submitRecognizedText("expired final segment", true, 2, 1, 1_000L, 1_000L))
 
-        // The first request is already in flight; only the second, still queued, should expire.
+        // A new submission prunes the expired second segment before overload accounting.
         now.set(6_001L)
+        assertTrue("fresh final was rejected behind stale work",
+            p.submitRecognizedText("fresh final segment", true, 3, 1, 6_001L, 1_000L))
+        assertTrue("stale queued final was not expired", expired.await(2, TimeUnit.SECONDS))
         mt.gate.countDown()
-        assertTrue("first final was not delivered", firstDone.await(2, TimeUnit.SECONDS))
-        assertTrue("queued final was not expired", expired.await(2, TimeUnit.SECONDS))
+        assertTrue("fresh final was not delivered", completed.await(2, TimeUnit.SECONDS))
         p.stop(); p.awaitStopped()
 
-        assertEquals(listOf(1L), out.filter { it.isFinal }.map { it.segmentId })
-        assertEquals(listOf("first final segment"), mt.order)
+        assertEquals(listOf(1L, 3L), out.filter { it.isFinal }.map { it.segmentId })
+        assertEquals(listOf("first final segment", "fresh final segment"), mt.order)
+        assertEquals("expired work must not trigger overload", 0, overloads.get())
         assertTrue(events.any {
             it["ev"] == "mt_queue_expired" && it["seg"] == 2L &&
                 (it["queue_wait_ms"] as? Long ?: 0L) > 5_000L
