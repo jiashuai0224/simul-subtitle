@@ -91,6 +91,15 @@ class TranslationTest {
     }
 
     @Test
+    fun autoLanguageChineseTranslationDoesNotInventMissingFragmentContext() {
+        val prompt = byokSystem(Scene.GENERAL, null, Target.ZH)
+        assertTrue(prompt.contains("自动识别语种时"))
+        assertTrue(prompt.contains("只翻译当前片段中能够确定的内容"))
+        assertTrue(prompt.contains("不要把前文复述成当前句"))
+        assertFalse(byokSystem(Scene.GENERAL, Lang.EN, Target.ZH).contains("自动识别语种时"))
+    }
+
+    @Test
     fun generatingTermsOnlyAddsNewOnes() {
         val answer = "<think>x</think>好的：\n1. ボス→BOSS\n- ヘルパー→帮手\n• ガチャ → 抽卡\n乱写一行\nガチャ→扭蛋\n`レア→稀有`\nあ→" +
             "\nイベ→活动"
