@@ -104,6 +104,19 @@ class SubtitleCoordinator {
     }
 
     @Synchronized
+    fun discardDraft(token: SessionToken, segmentId: io.github.korenkrita.simulsub.domain.SegmentId): List<CoordinatorEffect> {
+        if (activeToken != token) {
+            return listOf(CoordinatorEffect.Rejected(RejectReason.STALE_SESSION))
+        }
+        val existing = live[segmentId.value] ?: return emptyList()
+        if (existing.status == SegmentStatus.COMMITTED) {
+            return listOf(CoordinatorEffect.Rejected(RejectReason.COMMITTED_SEGMENT_IMMUTABLE))
+        }
+        live.remove(segmentId.value)
+        return listOf(CoordinatorEffect.Render(snapshot()))
+    }
+
+    @Synchronized
     fun snapshot(): CoordinatorSnapshot = CoordinatorSnapshot(
         activeToken = activeToken,
         liveSegments = live.values.toList(),
