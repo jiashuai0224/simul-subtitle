@@ -665,6 +665,9 @@ class CaptionSession(private val host: SessionHost) {
                                 localCache.forEach { pl.submit(it) }
                                 localCache.clear()
                                 cachedSamples = 0L
+                                liveSegmentId = 0L
+                                liveRevision = 0
+                                liveAudioSamples = 0L
                             }
                         }
                     }
