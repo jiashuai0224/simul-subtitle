@@ -53,7 +53,7 @@ interface SpeechModels {
     val asr: Asr
     /** Silero VAD: the probability that [frame] is speech */
     fun vadProb(frame: FloatArray): Float
-    /** Optional cloud streaming ASR; null keeps the local ReazonSpeech path. */
+    /** Optional cloud streaming ASR; Android requires this provider and has no local transcription fallback. */
     fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? = null
     fun release()
 }
@@ -817,7 +817,6 @@ class CaptionSession(private val host: SessionHost) {
                         }
                         host.logWarn("Gemini Live ASR unavailable; local fallback is disabled: $message")
                         setStatus("⚠ Gemini 识别暂不可用，正在等待云端恢复：${message}")
-                        runCatching { liveForClose?.close() }
                     }
                 })
             }.onFailure {
