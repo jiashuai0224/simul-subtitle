@@ -16,7 +16,19 @@ class GeminiLiveProtocolTest {
         assertFalse(generation.getJSONObject("translationConfig").getBoolean("echoTargetLanguage"))
         assertTrue(setup.has("inputAudioTranscription"))
         assertTrue(setup.has("outputAudioTranscription"))
+        assertTrue(setup.has("sessionResumption"))
+        assertFalse(setup.getJSONObject("sessionResumption").has("handle"))
         assertFalse(root.toString().contains("not-serialized"))
+    }
+
+    @Test fun reconnectSetupIncludesTheLatestSessionHandle() {
+        val root = JSONObject(
+            GeminiLiveProtocol.setup(GeminiLiveConfig(apiKey = "key", resumptionHandle = "resume-token-1"))
+        )
+        assertEquals(
+            "resume-token-1",
+            root.getJSONObject("setup").getJSONObject("sessionResumption").getString("handle")
+        )
     }
 
     @Test fun audioIsEncodedAsMonoPcmAtSixteenKhz() {
@@ -40,6 +52,13 @@ class GeminiLiveProtocolTest {
         assertSame(ParsedMessage.SetupComplete, GeminiLiveProtocol.parse("""{"setupComplete":{}}"""))
         assertEquals("1.2s", (GeminiLiveProtocol.parse("""{"goAway":{"timeLeft":"1.2s"}}""") as ParsedMessage.GoAway).timeLeft)
         assertEquals("resume-1", (GeminiLiveProtocol.parse("""{"sessionResumptionUpdate":{"newHandle":"resume-1"}}""") as ParsedMessage.Resumption).handle)
+    }
+
+    @Test fun parserIgnoresExpiredOrNonResumableHandles() {
+        val parsed = GeminiLiveProtocol.parse(
+            """{"sessionResumptionUpdate":{"resumable":false,"newHandle":""}}"""
+        ) as ParsedMessage.Resumption
+        assertNull(parsed.handle)
     }
 
     @Test fun parserSurfacesServerErrors() {
