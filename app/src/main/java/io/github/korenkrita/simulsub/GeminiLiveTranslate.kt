@@ -108,7 +108,7 @@ class GeminiLiveTranslate(
                 if (socket === webSocket && running.get()) {
                     ready = false
                     socket = null
-                    flushAsFinal()
+                    resetPendingTranscript()
                     scheduleReconnect("socket closed: $code")
                 }
             }
@@ -118,7 +118,7 @@ class GeminiLiveTranslate(
                     ready = false
                     socket = null
                     diagnostic("socket_failure code=${response?.code ?: -1} type=${t.javaClass.simpleName}")
-                    flushAsFinal()
+                    resetPendingTranscript()
                     if (response?.code in 400..499 && response?.code != 429) {
                         listener.onError("Gemini Live Translate 连接错误 ${response?.code}")
                     } else {
@@ -165,7 +165,7 @@ class GeminiLiveTranslate(
                 return
             }
             if (root.has("goAway")) {
-                flushAsFinal()
+                resetPendingTranscript()
                 reconnect("server goAway")
                 return
             }
@@ -208,6 +208,17 @@ class GeminiLiveTranslate(
         return current + (if (needsSpace) " " else "") + next
     }
 
+    /**
+     * A transport interruption is not proof that the speaker finished. Drop only the unconfirmed pair and
+     * notify the caption layer to retract its draft; never convert a reconnect into a committed sentence.
+     */
+    @Synchronized private fun resetPendingTranscript() {
+        val hadVisiblePair = inputText.isNotBlank() && outputText.isNotBlank()
+        inputText = ""
+        outputText = ""
+        if (hadVisiblePair) listener.onStreamReset()
+    }
+
     private fun flushAsFinal() {
         val source = inputText.trim()
         val target = outputText.trim()
@@ -219,6 +230,7 @@ class GeminiLiveTranslate(
 
     private fun reconnect(reason: String) {
         if (!running.get()) return
+        resetPendingTranscript()
         ready = false
         val old = socket
         socket = null
