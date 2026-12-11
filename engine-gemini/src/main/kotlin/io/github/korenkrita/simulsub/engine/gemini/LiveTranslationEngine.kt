@@ -7,14 +7,15 @@ import io.github.korenkrita.simulsub.domain.SessionToken
  * Transcript text is intentionally not written to diagnostics by this module.
  */
 sealed interface GeminiLiveEvent {
-    data class Ready(val token: SessionToken) : GeminiLiveEvent
-    data class InputTranscript(val text: String, val token: SessionToken) : GeminiLiveEvent
-    data class OutputTranscript(val text: String, val token: SessionToken) : GeminiLiveEvent
-    data class TurnCompleted(val token: SessionToken) : GeminiLiveEvent
-    data class GoAway(val timeLeft: String?, val token: SessionToken) : GeminiLiveEvent
-    data class ResumptionHandle(val handle: String?, val token: SessionToken) : GeminiLiveEvent
-    data class Failed(val category: String, val message: String, val token: SessionToken) : GeminiLiveEvent
-    data class Closed(val code: Int, val reason: String, val token: SessionToken) : GeminiLiveEvent
+    val token: SessionToken
+    data class Ready(override val token: SessionToken) : GeminiLiveEvent
+    data class InputTranscript(val text: String, override val token: SessionToken) : GeminiLiveEvent
+    data class OutputTranscript(val text: String, override val token: SessionToken) : GeminiLiveEvent
+    data class TurnCompleted(override val token: SessionToken) : GeminiLiveEvent
+    data class GoAway(val timeLeft: String?, override val token: SessionToken) : GeminiLiveEvent
+    data class ResumptionHandle(val handle: String?, override val token: SessionToken) : GeminiLiveEvent
+    data class Failed(val category: String, val message: String, override val token: SessionToken) : GeminiLiveEvent
+    data class Closed(val code: Int, val reason: String, override val token: SessionToken) : GeminiLiveEvent
 }
 
 fun interface GeminiLiveListener {
