@@ -62,6 +62,7 @@ class CaptionService : Service(), SessionHost {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_AUTO_MODE_CHANGED) { handleAutoModeChanged(); return START_NOT_STICKY }
         if (intent?.action == ACTION_MANUAL_VIDEO) { startManualVideoSession(); return START_NOT_STICKY }
         if (intent?.action == ACTION_MEDIA_SESSION) {
             handleMediaSessionEvent(intent)
@@ -574,6 +575,15 @@ class CaptionService : Service(), SessionHost {
         getSystemService(NotificationManager::class.java).notify(1, notification())
     }
 
+    private fun handleAutoModeChanged() {
+        if (!running || contentSessions.current().mode == ContentMode.LIVE) return
+        if (prefs.autoVideoCapture) {
+            MediaSessionListenerService.refreshIfConnected()
+        } else if (contentSessions.current().mode == ContentMode.VIDEO_AUTO) {
+            lastMediaIdentity?.let { activateVideoContent(it, automatic = false) }
+        }
+    }
+
     private fun startManualVideoSession() {
         if (!running || projection == null) return
         val identity = lastMediaIdentity
@@ -765,6 +775,7 @@ class CaptionService : Service(), SessionHost {
         /** flips the running session's pause */
         const val ACTION_PAUSE = "pause"
         private const val FORCE_ROOM_DEDUPE_MS = 350L
+        const val ACTION_AUTO_MODE_CHANGED = "auto_mode_changed"
         const val ACTION_MANUAL_VIDEO = "manual_video"
         const val ACTION_MEDIA_SESSION = "io.github.korenkrita.simulsub.action.MEDIA_SESSION"
         const val EXTRA_MEDIA_PACKAGE = "media_package"
