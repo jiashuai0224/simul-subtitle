@@ -702,7 +702,7 @@ class CaptionSession(private val host: SessionHost) {
                     override fun onFinal(text: String) {
                         if (localFallback.get()) return
                         synchronized(callbackLock) {
-                            val part = liveInterimSegmenter.stripCommitted(text.trim())
+                            val part = liveInterimSegmenter.stripRepeatedFinal(text.trim())
                             if (part.isEmpty()) return@synchronized
                             cloudOutputSeen.set(true)
                             if (liveSegmentId == 0L) {
