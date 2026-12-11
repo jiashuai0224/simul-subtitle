@@ -136,8 +136,15 @@ class RateLimitFallbackMt(
                 now < cooldownUntil -> Decision.BACKUP_COOLDOWN
                 probeInFlight -> Decision.BACKUP_PROBE
                 else -> {
-                    probeInFlight = true
-                    if (cooldownUntil > 0L) Decision.PRIMARY_PROBE else Decision.PRIMARY
+                    if (cooldownUntil > 0L) {
+                        probeInFlight = true
+                        Decision.PRIMARY_PROBE
+                    } else {
+                        // Healthy primary requests may run concurrently. Only the single recovery
+                        // probe after a cooldown is exclusive; otherwise every overlapping caption
+                        // is needlessly sent to the backup while the first Gemini call is in flight.
+                        Decision.PRIMARY
+                    }
                 }
             }
         }
@@ -159,13 +166,14 @@ class RateLimitFallbackMt(
         var recovered = false
         var delayMs = 0L
         synchronized<Unit>(lock) {
-            probeInFlight = false
+            if (wasCooling) probeInFlight = false
             when {
                 primaryResult?.http == 429 -> {
                     val seconds = Jev.retrySeconds(primaryResult.retryAfter, wallClock()) ?: DEFAULT_COOLDOWN_MS / 1000
                     val boundedSeconds = seconds.coerceAtLeast(MIN_COOLDOWN_MS / 1000)
                     delayMs = if (boundedSeconds > MAX_COOLDOWN_MS / 1000) MAX_COOLDOWN_MS else boundedSeconds * 1000
-                    cooldownUntil = clock() + delayMs
+                    // A slower concurrent failure must never shorten an existing Retry-After cooldown.
+                    cooldownUntil = maxOf(cooldownUntil, clock() + delayMs)
                     announcedFallback = true
                 }
                 transientReason != null -> {
@@ -173,17 +181,20 @@ class RateLimitFallbackMt(
                     // Still use the backup for this caption, but probe the primary again sooner than for a dead socket.
                     delayMs = if (transientReason == FIRST_CONTENT_TIMEOUT) FIRST_CONTENT_FAILURE_COOLDOWN_MS
                         else NETWORK_FAILURE_COOLDOWN_MS
-                    cooldownUntil = clock() + delayMs
+                    cooldownUntil = maxOf(cooldownUntil, clock() + delayMs)
                     announcedFallback = true
                 }
-                primaryResult?.usable == true -> {
+                primaryResult?.usable == true && wasCooling -> {
+                    // Only the exclusive recovery probe may clear a cooldown. A healthy request that
+                    // started before another request failed must not erase that newer failure state.
                     recovered = announcedFallback || wasCooling
                     cooldownUntil = 0L
                     announcedFallback = false
                 }
+                primaryResult?.usable == true -> Unit
                 wasCooling -> {
                     delayMs = PROBE_FAILURE_COOLDOWN_MS
-                    cooldownUntil = clock() + delayMs
+                    cooldownUntil = maxOf(cooldownUntil, clock() + delayMs)
                     announcedFallback = true
                 }
             }
