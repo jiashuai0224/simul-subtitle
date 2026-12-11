@@ -61,7 +61,7 @@ class GeminiTranscriptPairerTest {
         assertEquals(1, coordinator.snapshot().committedSegments.size)
     }
 
-    @Test fun transportLossDiscardsOnlyTheUncommittedDraft() {
+    @Test fun transportLossPreservesTheUncommittedDraftForReconnect() {
         val coordinator = SubtitleCoordinator()
         val pairer = GeminiTranscriptPairer(coordinator) { 900L }
         val active = token()
@@ -69,8 +69,13 @@ class GeminiTranscriptPairerTest {
         pairer.accept(GeminiLiveEvent.InputTranscript("draft", active))
         pairer.accept(GeminiLiveEvent.OutputTranscript("草稿", active))
         pairer.accept(GeminiLiveEvent.GoAway("1s", active))
-        assertTrue(coordinator.snapshot().liveSegments.isEmpty())
-        assertTrue(coordinator.snapshot().committedSegments.isEmpty())
+        pairer.accept(GeminiLiveEvent.Closed(1006, "network lost", active))
+
+        val state = coordinator.snapshot()
+        assertEquals(1, state.liveSegments.size)
+        assertEquals("draft", state.liveSegments.single().sourceText)
+        assertEquals("草稿", state.liveSegments.single().translatedText)
+        assertTrue(state.committedSegments.isEmpty())
     }
 
     @Test fun staleSessionTranscriptIsRejected() {
