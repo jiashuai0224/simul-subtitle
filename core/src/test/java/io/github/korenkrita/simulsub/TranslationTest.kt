@@ -118,7 +118,7 @@ class TranslationTest {
     fun theSystemMessageNamesTheLanguagesAndTheTermListIsOnlyForAChineseTarget() {
         val zh = byokSystem(Scene.VTUBER, Lang.JA, Target.ZH)
         assertTrue(zh, zh.contains("日语翻译成自然、口语化的中文") && zh.contains("館長→舰长") && zh.contains("这是日本虚拟主播"))
-        assertTrue(zh.contains("假名人名、昵称、主播名、账号名") && zh.contains("禁止仅凭读音擅自转写成汉字"))
+        assertTrue(zh.contains("假名人名、昵称、主播名、账号名") && zh.contains("禁止仅凭读音擅自转写成汉字") && zh.contains("优先逐字保留原有假名") && zh.contains("不要创造同音汉字"))
         assertFalse(byokSystem(Scene.VTUBER, Lang.JA, Target.of(Lang.EN)).contains("禁止仅凭读音"))
         val en = byokSystem(Scene.VTUBER, Lang.JA, Target.of(Lang.EN))
         assertTrue(en, !en.contains("舰长") && en.contains("翻译成自然、口语化的英语"))
