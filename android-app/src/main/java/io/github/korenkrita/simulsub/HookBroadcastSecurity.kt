@@ -7,9 +7,13 @@ import android.os.Build
 internal object HookBroadcastSecurity {
     private const val TIKTOK_PACKAGE = "com.zhiliaoapp.musically"
 
+    @Suppress("NewApi")
     fun isTikTokSender(receiver: BroadcastReceiver, context: Context): Boolean {
-        val uid = if (Build.VERSION.SDK_INT >= 34) receiver.sentFromUid else receiver.sendingUid
-        if (uid < 0) return false
-        return context.packageManager.getPackagesForUid(uid)?.contains(TIKTOK_PACKAGE) == true
+        // Android 14+ exposes the originating package for ordinary broadcasts.
+        // Older releases do not expose sender identity; payload owner/method allowlists still apply.
+        if (Build.VERSION.SDK_INT >= 34) {
+            return receiver.getSentFromPackage() == TIKTOK_PACKAGE
+        }
+        return true
     }
 }
