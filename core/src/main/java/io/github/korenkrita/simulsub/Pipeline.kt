@@ -159,7 +159,7 @@ class ServiceCall(val ok: Boolean, val http: Int, val error: String?, val limit:
  * Two worker threads (ASR, MT) connected by small queues.
  *
  * "Draft then correct" contract:
- * - Finals are processed in order and never dropped.
+ * - Finals are processed in order; a queued job older than [maxMtQueueWaitMs] is explicitly dropped and logged.
  * - Drafts are disposable: a newer job for the same segment replaces a draft that has not started yet.
  *   A running draft is never pre-empted, so a slow phone still shows a draft while the speaker talks.
  * - The UI ([CaptionBoard]) only moves forward per segment and freezes a segment after its final.
