@@ -19,7 +19,7 @@ class PipelineTest {
 
     @Test
     fun draftGrowthCountsCorrectionsAfterTheStablePrefix() {
-        assertEquals(7, draftGrowthChars("good morning everyone", "good morning every day"))
+        assertEquals(8, draftGrowthChars("good morning everyone", "good morning tomorrow"))
     }
 
     @Test
