@@ -691,10 +691,7 @@ class Pipeline(
         return lastText == null || newChars(lastText, ja) >= DRAFT_MIN_NEW_CHARS
     }
 
-    /**
-     * Characters of [b] that are not in [a]. A draft extends the one before it (measured prefix overlap 0.88), so this
-     * is what the translator would newly have to work with, not the length difference (a rewrite can shorten the text).
-     */
+    /** New normalized characters after the stable prefix, including corrections to the unfinished tail. */
     private fun newChars(a: String, b: String): Int = draftGrowthChars(a, b)
 
     private fun judgeLoop() {
