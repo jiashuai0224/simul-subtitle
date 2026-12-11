@@ -101,9 +101,6 @@ class SubtitleForegroundService : Service() {
         val source = CompositePcmAudioSource(PlaybackAudioCapture(mediaProjection), hookSource)
         hookAudioSource = hookSource
         compositeSource = source
-        HookAudioFrameReceiver.setSubmitter { pcm, timestamp ->
-            hookAudioSource?.submitFrame(pcm, timestamp)
-        }
         bridge = PlaybackTranslationBridge(
             audioSource = source,
             engineFactory = LiveTranslationEngineFactory { Gemini4LiveTranslationEngine() },
@@ -246,7 +243,6 @@ class SubtitleForegroundService : Service() {
         monitor?.stop()
         monitor = null
         hookMediaActive = false
-        HookAudioFrameReceiver.setSubmitter(null)
         bridge?.stopMedia(listener)
         bridge?.close()
         bridge = null
