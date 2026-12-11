@@ -26,7 +26,7 @@ public final class TikTokHook implements IXposedHookLoadPackage {
     private static final Set<String> INSTALLED = new HashSet<>();
 
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
-        if (!TIKTOK.equals(lp.packageName)) return;
+        if (!TIKTOK.equals(lp.packageName) || !TIKTOK.equals(lp.processName)) return;
         XposedBridge.log(TAG + "loaded in " + lp.processName);
         HookPcmSocketClient.start();
         hookAudioTrackWrites();
