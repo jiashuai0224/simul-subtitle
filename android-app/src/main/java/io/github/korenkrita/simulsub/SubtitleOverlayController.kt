@@ -1,6 +1,7 @@
 package io.github.korenkrita.simulsub
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -23,6 +24,8 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
     private val appContext = context.applicationContext
     private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
+    private val appearancePrefs = appContext.getSharedPreferences(SubtitleAppearancePrefs.FILE_NAME, Context.MODE_PRIVATE)
+    private val appearanceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> applyAppearance() }
     private var root: LinearLayout? = null
     private var scroll: ScrollView? = null
     private var content: TextView? = null
@@ -100,6 +103,8 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
         root = panel
         scroll = scroller
         content = text
+        appearancePrefs.registerOnSharedPreferenceChangeListener(appearanceListener)
+        applyAppearance()
     }
 
     fun render(snapshot: CoordinatorSnapshot) {
@@ -124,6 +129,15 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
         }
     }
 
+    private fun applyAppearance() {
+        val text = content ?: return
+        val sizeSp = appearancePrefs.getString(SubtitleAppearancePrefs.FONT_SIZE, "16")
+            ?.toFloatOrNull()?.coerceIn(10f, 32f) ?: 16f
+        val color = appearancePrefs.getString(SubtitleAppearancePrefs.FONT_COLOR, "#FFFFFF") ?: "#FFFFFF"
+        text.textSize = sizeSp
+        text.setTextColor(runCatching { Color.parseColor(color) }.getOrDefault(Color.WHITE))
+    }
+
     private fun revealBackground() {
         val background = panelBackground
         revealGeneration += 1
@@ -141,6 +155,7 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
     override fun close() {
         revealGeneration += 1
         handler.removeCallbacksAndMessages(null)
+        appearancePrefs.unregisterOnSharedPreferenceChangeListener(appearanceListener)
         val current = root ?: return
         runCatching { windowManager.removeView(current) }
         root = null
@@ -155,4 +170,11 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
         private const val MAX_HISTORY_SEGMENTS = 200
         private const val REVEAL_DURATION_MS = 1_800L
     }
+}
+
+
+internal object SubtitleAppearancePrefs {
+    const val FILE_NAME = "subtitle_appearance"
+    const val FONT_SIZE = "font_size_sp"
+    const val FONT_COLOR = "font_color"
 }
