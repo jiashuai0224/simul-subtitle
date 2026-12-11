@@ -93,6 +93,7 @@ class CaptionService : Service(), SessionHost {
         runCatching { ensureAudioCapture(p) }
             .onFailure { Log.w(TAG, "early playback capture start failed; will retry with the session", it) }
         running = true
+        MediaSessionListenerService.refreshIfConnected()
         showOverlay()
         // The user's explicit Start action is manual video mode unless the Hook already observed a
         // TikTok LIVE room before capture started. The saved state is updated by the receiver even while
