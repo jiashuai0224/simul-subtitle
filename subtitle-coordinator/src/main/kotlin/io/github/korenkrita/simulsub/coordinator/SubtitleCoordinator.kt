@@ -18,7 +18,10 @@ class SubtitleCoordinator {
     private val committed = linkedMapOf<String, SubtitleSegment>()
 
     @Synchronized
-    fun activate(token: SessionToken): List<CoordinatorEffect> {
+    fun activate(
+        token: SessionToken,
+        restoredSegments: List<SubtitleSegment> = emptyList(),
+    ): List<CoordinatorEffect> {
         val current = activeToken
         if (current == token) return emptyList()
         if (current != null && token.epoch <= current.epoch) {
@@ -27,6 +30,10 @@ class SubtitleCoordinator {
         activeToken = token
         live.clear()
         committed.clear()
+        restoredSegments
+            .asSequence()
+            .filter { it.status == SegmentStatus.COMMITTED && it.token.mediaKey == token.mediaKey }
+            .forEach { segment -> committed[segment.id.value] = segment.copy(token = token) }
         return listOf(CoordinatorEffect.Render(snapshot()))
     }
 
