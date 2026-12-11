@@ -117,7 +117,7 @@ enum class Lang(val code: String, val zh: String, val en: String) {
     companion object {
         /**
          * What ReazonSpeech (ja-en, one model, no language setting) is used for. The choice only tells the translator
-         * and Jev the language; null = auto: Japanese or English, the translator works it out.
+         * and Jev the language; null = auto-detect any language, which the translator works out.
          */
         val SOURCES: List<Lang?> = listOf(JA, EN, null)
         fun of(code: String?): Lang? = entries.firstOrNull { it.code == code }
@@ -308,14 +308,14 @@ fun fixNote(choice: String, source: Lang?, target: Target) =
  * caching can reuse it. The term list only when the captions are in its language ([Scene.termsFor]).
  */
 fun byokSystem(scene: Scene, source: Lang?, target: Target): String = buildString {
-    val src = source?.zh ?: "日语或英语（请根据【当前句】判断具体语种）"
+    val src = source?.zh ?: "任意语言（请根据【当前句】判断具体语种）"
     append("你是实时直播字幕翻译。把【当前句】的${src}翻译成自然、口语化的${target.zh}，并准确保留原意。")
     append("优先保证意思准确完整：不要漏掉关键信息，不要擅自增删情节；严格保留肯定/否定、转折、疑问、数字、时间、人物关系和说话语气。")
     append("人名、地名、品牌名和作品名优先保留原名；术语表有对应项时必须采用指定译法。口语和语气词按语境自然表达，不要逐字硬译。")
     append("【前文】只用于判断指代、称呼和省略，不要翻译或复述；不能仅凭前文补造当前句没有表达的内容。【注意】是当前句的额外要求。")
     append("如果识别文本有明显残缺或歧义，不要猜造具体内容；尽可能忠实翻译能确定的部分。只输出译文，不要解释、注释或语言标签。")
     if (source == Lang.JA && target.lang == Lang.ZH) append("日语中的假名人名、昵称、主播名、账号名或不确定的专有名词，禁止仅凭读音擅自转写成汉字或猜测中文姓名；没有术语表或明确上下文依据时保留原文写法。")
-    if (source == null) append("原文只可能是日语或英语；请按当前句的文字和语法判断，不要把日语假名误当成英语，也不要把英语词句音译成日语。")
+    if (source == null) append("原文可能是任意语言；请根据【当前句】本身判断实际语种并准确翻译，不要假定它是日语或英语，也不要把一种语言的词句音译成另一种语言。")
     // the shipped background names a Japanese streamer; for another spoken language the nationality goes
     scene.background?.let { append("\n\n背景：" + if (source == Lang.JA || it != Scene.VTUBER.background) it else it.replace("日本虚拟主播", "虚拟主播")) }
     // the terms are in one language: given only when the captions are in it
@@ -336,7 +336,7 @@ fun byokSystem(scene: Scene, source: Lang?, target: Target): String = buildStrin
  * [have] again. [source] null = Japanese or English.
  */
 fun termsSystem(label: String, background: String, have: Set<String>, max: Int, source: Lang?, target: Target) = buildString {
-    append("你在为实时字幕翻译整理术语表。字幕把${source?.zh ?: "日语或英语"}的语音翻译成${target.zh}。")
+    append("你在为实时字幕翻译整理术语表。字幕把${source?.zh ?: "任意语言（自动识别）"}的语音翻译成${target.zh}。")
     append("根据下面的场景，列出这类内容里常出现、容易译错或有固定译法的词（专有名词、圈内用语、称呼、梗），最多 $max 条。")
     append("每行一条，格式「原文→译文」，原文用${source?.zh ?: "原文语言"}，译文用${target.zh}；不要编号、解释或其他文字。")
     append("\n\n场景：$label")
