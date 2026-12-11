@@ -33,11 +33,28 @@ interface SessionPrefs {
     fun setByokVariant(url: String, model: String, name: String?)
 }
 
+/** A continuous cloud recognizer. Audio capture and VAD remain owned by CaptionSession. */
+interface LiveAsr : AutoCloseable {
+    interface Listener {
+        fun onInterim(text: String)
+        fun onFinal(text: String)
+        fun onTurnComplete()
+        fun onStatus(message: String)
+        fun onError(message: String)
+    }
+    fun start()
+    fun sendAudio(frame: FloatArray)
+    fun finish() { close() }
+    override fun close()
+}
+
 /** The speech models a session runs on, released by its session thread when it ends. */
 interface SpeechModels {
     val asr: Asr
-    /** Silero VAD: the probability that [frame] is speech */
+    /** Android cloud-only sessions skip local ASR/VAD; desktop keeps its offline recognizer. */
+    val cloudAsrOnly: Boolean get() = false
     fun vadProb(frame: FloatArray): Float
+    fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? = null
     fun release()
 }
 
@@ -220,10 +237,10 @@ class CaptionSession(private val host: SessionHost) {
             val asr = m.asr
             val t1 = monoMs()
             if (stopping) return
-            // warm-up so the first real sentence does not pay page-in / first-run costs (nothing is sent anywhere)
-            asr.recognize(FloatArray(16_000))
+            // Android's Gemini-only path has no local recognizer to initialize or warm up.
+            if (!m.cloudAsrOnly) asr.recognize(FloatArray(16_000))
             val t2 = monoMs()
-            host.logInfo("load asr=${t1 - t0}ms warmup=${t2 - t1}ms")
+            host.logInfo("load models=${t1 - t0}ms warmup=${t2 - t1}ms cloudOnly=${m.cloudAsrOnly}")
             if (stopping) return
             setStatus("准备好了，开始播放就会出字幕")
 
@@ -529,18 +546,202 @@ class CaptionSession(private val host: SessionHost) {
      * failed, or no reason to show)
      */
     private fun capture(pl: Pipeline, models: SpeechModels, log: SessionLog?): String? {
-        // opened outside the lock: starting the audio may take a while, and stop must never wait for it
         if (stopping) return null
         val src = host.openAudio(log)
         synchronized(cancelLock) {
-            if (stopping) { src.close(); return null } // stop came while it opened: it found nothing to cancel
+            if (stopping) { src.close(); return null }
             audio = src
         }
+        val callbackLock = Any()
+        val localCache = ArrayDeque<AsrJob>()
+        var cachedSamples = 0L
+        val localFallback = java.util.concurrent.atomic.AtomicBoolean(!models.cloudAsrOnly)
+        var liveSegmentId = 0L
+        var nextLiveSegmentId = 0L
+        var liveRevision = 0
+        var liveInterim = ""
+        var pendingLiveFinal = ""
+        var pendingLiveSince = 0L
+        var pendingLiveTimer: AutoCloseable? = null
+        var liveAudioEndAt = 0L
+        var liveAudioSamples = 0L
+        var liveEstimated = true
+        var liveForClose: LiveAsr? = null
+
+        fun clearLiveTimer() {
+            pendingLiveTimer?.close()
+            pendingLiveTimer = null
+        }
+        fun resetLiveSegment() {
+            clearLiveTimer()
+            pendingLiveFinal = ""
+            pendingLiveSince = 0L
+            liveInterim = ""
+            liveSegmentId = 0L
+            liveRevision = 0
+            liveAudioSamples = 0L
+            localCache.clear()
+            cachedSamples = 0L
+        }
+        fun flushLiveFinal(reason: String) {
+            val assembled = LiveTranscriptText.merge(pendingLiveFinal, liveInterim).trim()
+            if (assembled.isEmpty()) return
+            val parts = LiveTranscriptText.splitLongFinal(assembled)
+            val totalAudioMs = (liveAudioSamples * 1000L / 16_000L).coerceAtLeast(parts.size.toLong())
+            val audioStartAt = if (liveAudioEndAt > 0L) (liveAudioEndAt - totalAudioMs).coerceAtLeast(0L) else 0L
+            var allocatedAudioMs = 0L
+            parts.forEachIndexed { index, part ->
+                val partAudioMs = if (index == parts.lastIndex) {
+                    (totalAudioMs - allocatedAudioMs).coerceAtLeast(1L)
+                } else {
+                    (totalAudioMs * part.length / assembled.length).coerceAtLeast(1L)
+                }
+                allocatedAudioMs += partAudioMs
+                val partEndAt = if (liveAudioEndAt > 0L)
+                    (audioStartAt + allocatedAudioMs).coerceAtMost(liveAudioEndAt) else liveAudioEndAt
+                val segmentId = if (index == 0 && liveSegmentId != 0L) liveSegmentId else ++nextLiveSegmentId
+                val revision = if (index == 0) liveRevision + 1 else 1
+                val accepted = pl.submitRecognizedText(part, true, segmentId, revision,
+                    partEndAt, partAudioMs, liveEstimated)
+                log?.write(mapOf("ev" to "live_fragment_flushed", "seg" to segmentId,
+                    "rev" to revision, "chars" to part.length, "total_chars" to assembled.length,
+                    "part_index" to index, "part_count" to parts.size, "reason" to reason,
+                    "accepted" to accepted, "audio_ms" to partAudioMs,
+                    "buffer_ms" to if (pendingLiveSince > 0L) (monoMs() - pendingLiveSince).coerceAtLeast(0) else 0L))
+            }
+            resetLiveSegment()
+        }
+        fun scheduleLiveFinalFlush() {
+            clearLiveTimer()
+            pendingLiveTimer = host.postDelayed({
+                synchronized(callbackLock) {
+                    if (pendingLiveFinal.isNotBlank() && !localFallback.get()) flushLiveFinal("join_timeout")
+                }
+            }, LIVE_FRAGMENT_JOIN_MS)
+        }
+        fun flushLocalCache() {
+            val replay = synchronized(callbackLock) {
+                localCache.toList().also { localCache.clear(); cachedSamples = 0L }
+            }
+            replay.forEach { pl.submit(it) }
+        }
         try {
-            // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
-            // now cuts at 5 s rather than 7 s, reducing the worst-case wait during continuous speech.
-            // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
-            val seg = Segmenter({ pl.submit(it) }, endSilenceMs = 350, draftEveryMs = 500, minDraftMs = 400,
+            val liveClient = runCatching {
+                models.createLiveAsr(object : LiveAsr.Listener {
+                    override fun onInterim(text: String) {
+                        val value = text.trim()
+                        if (value.isEmpty() || localFallback.get()) return
+                        synchronized(callbackLock) {
+                            clearLiveTimer()
+                            if (liveSegmentId == 0L) liveSegmentId = ++nextLiveSegmentId
+                            liveRevision++
+                            liveInterim = value
+                            val visible = LiveTranscriptText.merge(pendingLiveFinal, value)
+                            pl.submitRecognizedText(visible, false, liveSegmentId, liveRevision,
+                                liveAudioEndAt, liveAudioSamples * 1000L / 16_000L, liveEstimated)
+                        }
+                    }
+                    override fun onFinal(text: String) {
+                        val value = text.trim()
+                        if (value.isEmpty() || localFallback.get()) return
+                        synchronized(callbackLock) {
+                            clearLiveTimer()
+                            if (liveSegmentId == 0L) liveSegmentId = ++nextLiveSegmentId
+                            // Gemini final messages may contain only the newly confirmed tail, while the
+                            // previous interim is a rolling snapshot. Merge both before replacing the draft.
+                            val assembled = LiveTranscriptText.merge(
+                                LiveTranscriptText.merge(pendingLiveFinal, liveInterim), value)
+                            pendingLiveFinal = assembled
+                            liveInterim = ""
+                            localCache.clear()
+                            cachedSamples = 0L
+                            if (pendingLiveSince == 0L) pendingLiveSince = monoMs()
+                            if (LiveTranscriptText.shouldFlush(assembled)) {
+                                flushLiveFinal(if (LiveTranscriptText.isSentenceComplete(assembled)) "sentence_boundary" else "max_chars")
+                            } else {
+                                log?.write(mapOf("ev" to "live_fragment_buffered", "seg" to liveSegmentId,
+                                    "chars" to assembled.length, "reason" to "incomplete_sentence"))
+                                scheduleLiveFinalFlush()
+                            }
+                        }
+                    }
+                    override fun onTurnComplete() {
+                        if (localFallback.get()) return
+                        synchronized(callbackLock) {
+                            if (liveInterim.isNotBlank()) {
+                                pendingLiveFinal = LiveTranscriptText.merge(pendingLiveFinal, liveInterim)
+                                liveInterim = ""
+                                localCache.clear()
+                                cachedSamples = 0L
+                                if (pendingLiveSince == 0L) pendingLiveSince = monoMs()
+                            }
+                            if (pendingLiveFinal.isNotBlank()) {
+                                // Gemini can end one server turn in the middle of a spoken sentence. Keep a short
+                                // cross-turn join window so the next confirmed tail can complete the same caption.
+                                scheduleLiveFinalFlush()
+                            } else {
+                                // A completed cloud turn with no usable text is an empty-result fallback:
+                                // replay the bounded local VAD cache through the original offline ASR queue.
+                                localCache.forEach { pl.submit(it) }
+                                localCache.clear()
+                                cachedSamples = 0L
+                                liveSegmentId = 0L
+                                liveRevision = 0
+                                liveAudioSamples = 0L
+                            }
+                        }
+                    }
+                    override fun onStatus(message: String) {
+                        if (message.contains("已就绪")) {
+                            localFallback.set(false)
+                        }
+                        setStatus(message)
+                    }
+                    override fun onError(message: String) {
+                        if (models.cloudAsrOnly) {
+                            synchronized(callbackLock) {
+                                if (pendingLiveFinal.isNotBlank() || liveInterim.isNotBlank())
+                                    flushLiveFinal("cloud_error")
+                            }
+                            runCatching { liveForClose?.close() }
+                            setStatus("⚠ Gemini 云端识别失败：$message")
+                        } else if (localFallback.compareAndSet(false, true)) {
+                            synchronized(callbackLock) {
+                                if (pendingLiveFinal.isNotBlank() || liveInterim.isNotBlank())
+                                    flushLiveFinal("cloud_error")
+                            }
+                            runCatching { liveForClose?.close() }
+                            flushLocalCache()
+                            setStatus("⚠ 云端识别暂不可用，已切换本地识别：$message")
+                        } else setStatus("⚠ 云端识别连接失败，使用本地识别：$message")
+                    }
+                })
+            }.onFailure { host.logWarn(if (models.cloudAsrOnly) "Gemini Live init failed" else "Live ASR init failed; using local ASR", it) }.getOrNull()
+            liveForClose = liveClient
+            if (models.cloudAsrOnly && liveClient == null) {
+                setStatus("⚠ Gemini 语音识别未初始化，请检查 API Key 和模型设置")
+                return null
+            }
+            if (liveClient != null) localFallback.set(false)
+            if (liveClient != null) runCatching { liveClient.start() }.onFailure {
+                runCatching { liveClient.close() }
+                if (models.cloudAsrOnly) setStatus("⚠ Gemini Live 启动失败：${it.message ?: "未知错误"}")
+                else {
+                    localFallback.set(true)
+                    host.logWarn("Live ASR start failed; using local ASR", it)
+                }
+            }
+            val seg = if (models.cloudAsrOnly) null else Segmenter({ job ->
+                if (liveClient == null || localFallback.get()) pl.submit(job)
+                else synchronized(callbackLock) {
+                    val copy = job.copy(samples = job.samples.copyOf())
+                    localCache.addLast(copy)
+                    cachedSamples += copy.samples.size
+                    while (cachedSamples > 16_000L * 18 && localCache.isNotEmpty()) {
+                        cachedSamples -= localCache.removeFirst().samples.size
+                    }
+                }
+            }, endSilenceMs = 350, draftEveryMs = 500, minDraftMs = 400,
                 minFinalMs = MIN_FINAL_MS, maxHoldSilenceMs = 1_500,
                 maxUtteranceMs = if (jevActive) JEV_MAX_UTTERANCE_MS else PLAIN_MAX_UTTERANCE_MS,
                 hintWaitMs = if (jevActive) JEV_WAIT_MS else 0, holdHint = pl::holdHint,
@@ -555,21 +756,33 @@ class CaptionSession(private val host: SessionHost) {
             var pausesSeen = 0
             while (!stopping && !overloaded && !failed) {
                 val capturedAt = src.read(frame)
-                if (capturedAt < 0) break // stopped, or the audio ended by itself
-                if (first) { first = false; setStatus("") } // audio arrives: the capture is running
-                // counted, not only read: a pause and resume between two frames (a read may wait) still ends the sentence
+                if (capturedAt < 0) break
+                if (first) { first = false; setStatus("") }
                 val n = pauses.get()
-                if (n != pausesSeen) { pausesSeen = n; seg.flush(); log?.write(mapOf("ev" to "pause")); wasPaused = true }
+                if (n != pausesSeen) {
+                    pausesSeen = n; seg?.flush()
+                    log?.write(mapOf("ev" to "pause")); wasPaused = true
+                }
                 if (paused != wasPaused) { wasPaused = paused; log?.write(mapOf("ev" to if (wasPaused) "pause" else "resume")) }
                 if (wasPaused) continue
                 val f = frame.copyOf()
                 framesRead += f.size
-                val prob = models.vadProb(f)
                 val hal = !src.estimated
-                seg.accept(f, prob, capturedAt, estimated = !hal)
-                // once every ~5 s: proves audio arrives and what the VAD makes of it (silence vs. no capture)
+                if (liveClient != null && !localFallback.get()) {
+                    synchronized(callbackLock) {
+                        liveAudioEndAt = capturedAt
+                        liveAudioSamples += f.size
+                        liveEstimated = !hal
+                    }
+                    runCatching { liveClient.sendAudio(f) }.onFailure { host.logWarn("Live ASR audio send failed", it) }
+                }
+                if (!models.cloudAsrOnly) {
+                    val prob = models.vadProb(f)
+                    seg?.accept(f, prob, capturedAt, estimated = !hal)
+                    if (prob > statMaxP) statMaxP = prob
+                }
                 var e = 0.0; for (x in f) e += x * x
-                statSq += e; statN += f.size; if (prob > statMaxP) statMaxP = prob
+                statSq += e; statN += f.size
                 if (framesRead % (16_000 * 5) < f.size) {
                     val rms = Math.sqrt(statSq / statN.coerceAtLeast(1))
                     host.logInfo("capture: frames=$framesRead rms=${"%.4f".format(rms)} vadMax=${"%.2f".format(statMaxP)} hal=$hal")
@@ -578,17 +791,28 @@ class CaptionSession(private val host: SessionHost) {
                 }
             }
             if (stopping || overloaded) return null
-            // a worker failed: the audio was ended for it; its end goes to the log (the message is the worker's)
             if (failed) { src.endReason(); return null }
-            seg.flush()
+            seg?.flush()
+            runCatching { liveClient?.finish() }
+            synchronized(callbackLock) {
+                if (pendingLiveFinal.isNotBlank() || liveInterim.isNotBlank())
+                    flushLiveFinal("capture_end")
+            }
+            if (liveClient != null && localFallback.get() && !models.cloudAsrOnly) flushLocalCache()
             return src.endReason()
         } finally {
+            runCatching { liveForClose?.finish() }
+            synchronized(callbackLock) {
+                if (pendingLiveFinal.isNotBlank() || liveInterim.isNotBlank())
+                    flushLiveFinal(if (stopping) "session_stop" else "capture_cleanup")
+            }
+            runCatching { liveForClose?.close() }
             synchronized(cancelLock) { audio = null }
             src.close()
         }
     }
 
-    private fun onCaption(c: Caption, log: SessionLog?) {
+        private fun onCaption(c: Caption, log: SessionLog?) {
         // a failed translation is kept as shown ("[翻译失败] …"); a segment with nothing to show is not a sentence
         if (c.isFinal && c.zh.isNotEmpty()) transcript?.sentence(c.segmentId, c.ja, c.zh)
         val t = c.timing
@@ -738,6 +962,8 @@ class CaptionSession(private val host: SessionHost) {
     }
 
     companion object {
+        /** Join incomplete cloud transcript fragments briefly across Gemini turn boundaries. */
+        private const val LIVE_FRAGMENT_JOIN_MS = 3_000L
         /**
          * Settings a running session takes from the next sentence. BYOK changes as one: "保存" writes its fields and
          * then bumps byokSaved, so a half-saved address or model never becomes a setup. jevKey:* is matched apart.

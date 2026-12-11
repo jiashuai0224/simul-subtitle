@@ -18,6 +18,7 @@ data class AsrJob(
     val timeEstimated: Boolean = false,
     /** a draft cut at a pause: everything the speaker said before it; the segmenter asks whether it is finished */
     val endOfSpeech: Boolean = false,
+    val audioDurationMs: Long? = null,
 )
 
 data class Caption(
@@ -388,6 +389,62 @@ class Pipeline(
         return true
     }
 
+    /** Submit streamed ASR text directly to the existing MT queue. */
+    fun submitRecognizedText(text: String, isFinal: Boolean, segmentId: Long, revision: Int,
+        audioEndAt: Long, audioMs: Long, timeEstimated: Boolean = true): Boolean {
+        val ja = text.trim()
+        if (ja.none { it.isLetterOrDigit() }) return false
+        val now = clock()
+        val duration = audioMs.coerceAtLeast(1)
+        val job = AsrJob(segmentId, revision, isFinal, FloatArray(0), audioEndAt,
+            timeEstimated, audioDurationMs = duration)
+        val asrStartAt = audioEndAt.takeIf { it > 0 } ?: now
+        val q = Queued(job, asrStartAt)
+        val setup = setupOf(segmentId)
+        var backlog = 0
+        var depth = 0
+        var pendingAudio = 0L
+        var didOverload = false
+        var skipDraft = false
+        synchronized(lock) {
+            val previousDraft = if (isFinal) null else sentDraft[segmentId]
+            if (previousDraft != null && newChars(previousDraft, ja) < DRAFT_MIN_NEW_CHARS) {
+                skipDraft = true
+            }
+            val mayFlushFinal = isFinal && pendingFinalAudioMs + duration <= maxPendingAudioMs + 5_000L
+            if (!running || failed || (overloaded && !mayFlushFinal)) return false
+            if (skipDraft) return@synchronized
+            val wasOverloaded = overloaded
+            if (isFinal) {
+                if (segmentId > lastFinalSeg) lastFinalSeg = segmentId
+                pendingFinalAudioMs += duration
+                if (pendingFinalAudioMs > maxPendingAudioMs) overloaded = true
+            }
+            mtQueue.removeIf { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
+            mtQueue.addLast(MtJob(q, ja, asrStartAt, now, setup))
+            backlog = pendingFinals()
+            depth = mtQueue.size
+            pendingAudio = pendingFinalAudioMs
+            didOverload = overloaded && !wasOverloaded
+        }
+        if (skipDraft) {
+            log(mapOf("ev" to "stream_asr_draft_skipped", "seg" to segmentId, "rev" to revision, "chars" to ja.length))
+            return true
+        }
+        log(mapOf("ev" to "stream_asr_submit", "seg" to segmentId, "rev" to revision,
+            "final" to isFinal, "audio_ms" to duration, "chars" to ja.length,
+            "recognition_latency_ms" to (now - asrStartAt).coerceAtLeast(0),
+            "mt_queue" to depth, "pending_finals" to backlog, "pending_final_audio_ms" to pendingAudio))
+        if (isFinal) forget(segmentId)
+        onBacklog(backlog)
+        if (didOverload) {
+            log(mapOf("ev" to "pipeline_overload", "seg" to segmentId, "pending_finals" to backlog,
+                "pending_final_audio_ms" to pendingAudio, "limit_audio_ms" to maxPendingAudioMs))
+            onOverload()
+        }
+        return true
+    }
+
     /** Runs a worker body; any exception puts the pipeline into the failed state instead of killing the process. */
     private fun guarded(body: () -> Unit) = Runnable {
         try {
@@ -711,12 +768,19 @@ class Pipeline(
     }
 
     /**
-     * A final is attempted once. The session wraps BYOK in [RateLimitFallbackMt], which switches to the
-     * keyless backup immediately on a primary 429. Sleeping here would hold the only final worker for Retry-After
-     * (often 60 seconds), delaying every later caption; if an unwrapped 429 reaches here, surface it immediately.
+     * Finals are never slept on for Retry-After: the session wrapper switches to its keyless backup on a primary
+     * 429. A single short retry is reserved for transient server errors (408/5xx), which the 08:56 live log showed
+     * can also come from the backup translator; drafts are disposable and are never replayed.
      */
     private fun translateFinalWith429Retry(j: MtJob, previous: List<String>): MtResult? {
-        val result = translateAttempt(j, previous, 1)
+        var result = translateAttempt(j, previous, 1)
+        val status = result?.http
+        if (status != null && status in TRANSIENT_RETRY_HTTP && running) {
+            log(mapOf("ev" to "mt_transient_retry", "seg" to j.q.job.segmentId,
+                "rev" to j.q.job.revision, "http" to status, "delay_ms" to TRANSIENT_RETRY_DELAY_MS))
+            Thread.sleep(TRANSIENT_RETRY_DELAY_MS)
+            if (running) result = translateAttempt(j, previous, 2)
+        }
         if (result?.http == 429 && result.engine != GoogleTranslateMt.ENGINE) {
             log(mapOf("ev" to "mt_429_nonblocking", "seg" to j.q.job.segmentId,
                 "rev" to j.q.job.revision, "fallback_wrapped" to false))
@@ -937,7 +1001,7 @@ class Pipeline(
         )
     }
 
-    private fun audioMs(job: AsrJob) = job.samples.size * 1000L / sampleRate
+    private fun audioMs(job: AsrJob) = job.audioDurationMs ?: (job.samples.size * 1000L / sampleRate)
 
     /**
      * A draft only updates the live line. Skip it when drafts are off, or when a final is waiting for ASR or MT:
@@ -963,6 +1027,9 @@ class Pipeline(
          * not wait.
          */
         const val DRAFT_MIN_NEW_CHARS = 7
+        /** One bounded retry for transient final-translation server errors; never retry 429 here. */
+        private val TRANSIENT_RETRY_HTTP = setOf(408, 500, 502, 503, 504)
+        private const val TRANSIENT_RETRY_DELAY_MS = 200L
         /** finished sentences given to the translator as context (the prompt's 【前文】): default, and the most offered */
         const val PREVIOUS_SENTENCES = 2
         const val MAX_PREVIOUS_SENTENCES = 5

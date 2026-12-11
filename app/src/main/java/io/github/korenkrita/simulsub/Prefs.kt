@@ -125,6 +125,21 @@ class Prefs(ctx: Context) : SessionPrefs {
         get() = runCatching { JevProvider.valueOf(sp.getString("jevProvider", null) ?: "") }.getOrDefault(JevProvider.ZEN)
         set(v) = sp.edit().putString("jevProvider", v.name).apply()
 
+    /** Dedicated Gemini Live ASR key; independent of the translation (BYOK) profile. */
+    val geminiAsrKey: String? get() = sp.getString("geminiAsrKey", null)?.let {
+        runCatching { KeyBox.open(it) }.getOrNull()
+    }
+    fun setGeminiAsrKey(key: String?) = sp.edit().apply {
+        if (key.isNullOrBlank()) remove("geminiAsrKey")
+        else putString("geminiAsrKey", KeyBox.seal(key.trim()))
+    }.apply()
+
+    /** Gemini Live transcription model; independent from the translation model. */
+    var geminiAsrModel: String
+        get() = sp.getString("geminiAsrModel", GeminiLiveAsr.DEFAULT_MODEL) ?: GeminiLiveAsr.DEFAULT_MODEL
+        set(value) = sp.edit().putString("geminiAsrModel",
+            value.trim().ifEmpty { GeminiLiveAsr.DEFAULT_MODEL }).apply()
+
     /** API key per provider, encrypted with an Android Keystore key (the stored value is useless off this device). */
     override fun jevKey(p: JevProvider): String? = sp.getString("jevKey:${p.name}", null)?.let { runCatching { KeyBox.open(it) }.getOrNull() }
     /** the 自定义 Jev service, one value (its key is jevKey:CUSTOM) */
