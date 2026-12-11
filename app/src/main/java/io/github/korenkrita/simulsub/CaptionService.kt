@@ -63,7 +63,6 @@ class CaptionService : Service(), SessionHost {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_AUTO_MODE_CHANGED) { handleAutoModeChanged(); return START_NOT_STICKY }
-        if (intent?.action == ACTION_MANUAL_VIDEO) { startManualVideoSession(); return START_NOT_STICKY }
         if (intent?.action == ACTION_MEDIA_SESSION) {
             handleMediaSessionEvent(intent)
             return START_NOT_STICKY
@@ -595,16 +594,6 @@ class CaptionService : Service(), SessionHost {
         }
     }
 
-    private fun startManualVideoSession() {
-        if (!running || projection == null) return
-        val identity = lastMediaIdentity
-        if (identity == null) {
-            Log.w(TAG, "Manual video start requested without a known active media session")
-            return
-        }
-        if (contentSessions.current().mode == ContentMode.LIVE) return
-        activateVideoContent(identity, automatic = false)
-    }
 
     private fun handleRoomEvent(active: Boolean, forceNewRoom: Boolean) {
         pendingRoomLeave?.let(main::removeCallbacks)
@@ -760,16 +749,6 @@ class CaptionService : Service(), SessionHost {
             .setContentText(if (paused) "声音不再识别；点「继续」接着出字幕" else "点字幕可调整样式；点这里的「停止」结束")
             .setContentIntent(PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .apply { if (!ended) addAction(Notification.Action.Builder(null, if (paused) "继续" else "暂停", pause).build()) }
-            .apply {
-                if (lastMediaIdentity != null && contentSessions.current().mode != ContentMode.LIVE) {
-                    val manual = PendingIntent.getService(
-                        this@CaptionService, 3,
-                        Intent(this@CaptionService, CaptionService::class.java).setAction(ACTION_MANUAL_VIDEO),
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                    )
-                    addAction(Notification.Action.Builder(null, "手动视频字幕", manual).build())
-                }
-            }
             .addAction(Notification.Action.Builder(null, "停止", stop).build())
             .setOngoing(true)
             .build()
@@ -787,7 +766,6 @@ class CaptionService : Service(), SessionHost {
         const val ACTION_PAUSE = "pause"
         private const val FORCE_ROOM_DEDUPE_MS = 350L
         const val ACTION_AUTO_MODE_CHANGED = "auto_mode_changed"
-        const val ACTION_MANUAL_VIDEO = "manual_video"
         const val ACTION_MEDIA_SESSION = "io.github.korenkrita.simulsub.action.MEDIA_SESSION"
         const val EXTRA_MEDIA_PACKAGE = "media_package"
         const val EXTRA_MEDIA_ID = "media_id"
