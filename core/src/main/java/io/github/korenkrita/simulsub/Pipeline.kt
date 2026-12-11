@@ -370,6 +370,8 @@ class Pipeline(
             val mayFlushFinal = job.isFinal && !draining &&
                 pendingFinalAudioMs + duration <= maxPendingAudioMs + FINAL_RESERVE_MS
             if (!running || failed || (overloaded && !mayFlushFinal)) return false
+            // Once a later segment is final, late drafts from it or any older segment can never be shown.
+            if (!job.isFinal && job.segmentId <= lastFinalSeg) return false
             val wasOverloaded = overloaded
             // A sentence-end candidate is a question the Segmenter is waiting on: a plain draft must not evict it,
             // only a newer candidate or the final (which ends the wait) may.
@@ -378,6 +380,9 @@ class Pipeline(
             asrQueue.removeIf { it.job.segmentId == job.segmentId && !it.job.isFinal && (evicts || !it.job.endOfSpeech) }
             if (job.isFinal) {
                 if (job.segmentId > lastFinalSeg) lastFinalSeg = job.segmentId
+                // Drop queued drafts made obsolete by this final before they consume ASR/MT time.
+                asrQueue.removeIf { !it.job.isFinal && it.job.segmentId <= lastFinalSeg }
+                mtQueue.removeIf { !it.q.job.isFinal && it.q.job.segmentId <= lastFinalSeg }
                 pendingFinalAudioMs += audioMs(job)
                 if (pendingFinalAudioMs > maxPendingAudioMs) overloaded = true
             }
@@ -430,6 +435,8 @@ class Pipeline(
             val mayFlushCurrentStreamFinal = isFinal && !draining &&
                 pendingFinalAudioMs + duration <= maxPendingAudioMs + FINAL_RESERVE_MS
             if (!running || failed || (overloaded && !mayFlushCurrentStreamFinal)) return false
+            // A late streaming hypothesis for a segment already finalized must not re-enter the MT queue.
+            if (!isFinal && segmentId <= lastFinalSeg) return false
             val wasOverloaded = overloaded
             // Match the offline path's draft growth gate: do not issue repeated cloud MT requests for
             // unchanged/near-identical rolling hypotheses. Finals are never gated.
@@ -440,10 +447,14 @@ class Pipeline(
             if (!skipDraft) {
                 if (isFinal) {
                     if (segmentId > lastFinalSeg) lastFinalSeg = segmentId
+                    // A final invalidates all queued drafts up to its segment, not only its own draft.
+                    asrQueue.removeIf { !it.job.isFinal && it.job.segmentId <= lastFinalSeg }
+                    replaced += mtQueue.count { !it.q.job.isFinal && it.q.job.segmentId <= lastFinalSeg }
+                    mtQueue.removeIf { !it.q.job.isFinal && it.q.job.segmentId <= lastFinalSeg }
                     pendingFinalAudioMs += audioMs(job)
                     if (pendingFinalAudioMs > maxPendingAudioMs) overloaded = true
                 }
-                replaced = mtQueue.count { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
+                replaced += mtQueue.count { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
                 mtQueue.removeIf { it.q.job.segmentId == segmentId && !it.q.job.isFinal }
                 mtQueue.addLast(MtJob(Queued(job, asrStartAt), ja, asrStartAt, submitted, setup))
                 backlog = pendingFinals()
@@ -626,6 +637,7 @@ class Pipeline(
             synchronized(lock) {
                 // A draft that already ran is kept even if a newer draft is queued: on a slow phone every
                 // draft would otherwise be superseded before it reaches MT and nothing would be shown.
+                if (!q.job.isFinal && q.job.segmentId <= lastFinalSeg) return@synchronized
                 if (!q.job.isFinal && !hasText(ja)) return@synchronized
                 // a sentence-end candidate was recognized for Jev; it is only translated if drafts are wanted now
                 if (!q.job.isFinal && !drafts()) return@synchronized
