@@ -324,6 +324,11 @@ class GeminiLiveAsr(
                     val remaining = stripCommittedPrefix(carrySnapshot)
                     if (remaining.isNotEmpty()) listener.onInterim(remaining)
                     deliveredFinal = true
+                } else if (interim.isEmpty()) {
+                    // A repeated/regressive final snapshot is still a handled final. Do not replay
+                    // the local VAD cache and create a second caption for the same audio.
+                    diagnostic("duplicate_final_snapshot", "chars=${final.length}")
+                    deliveredFinal = true
                 }
             }
             if (!deliveredFinal && interim.isNotEmpty()) {
