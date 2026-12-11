@@ -41,7 +41,7 @@ class GeminiTranscriptPairerTest {
         assertEquals(1, state.liveSegments.size)
         assertEquals("Hello everyone", state.liveSegments.single().sourceText)
         assertEquals("你好，大家好", state.liveSegments.single().translatedText)
-        assertEquals(2L, state.liveSegments.single().revision)
+        assertEquals(3L, state.liveSegments.single().revision)
     }
 
     @Test fun turnCompleteCommitsThePairedTranscriptExactlyOnce() {
@@ -80,4 +80,37 @@ class GeminiTranscriptPairerTest {
         val effects = pairer.accept(GeminiLiveEvent.InputTranscript("old", token(1)))
         assertTrue(effects.single() is io.github.korenkrita.simulsub.domain.CoordinatorEffect.Rejected)
     }
+
+    @Test fun stableSentencePairIsCommittedBeforeModelTurnCompletes() {
+        val coordinator = SubtitleCoordinator()
+        val pairer = GeminiTranscriptPairer(coordinator) { 1200L }
+        val active = token()
+        pairer.activate(active)
+        pairer.accept(GeminiLiveEvent.InputTranscript("Hello. Next sentence", active))
+        pairer.accept(GeminiLiveEvent.OutputTranscript("你好。下一句", active))
+
+        val state = coordinator.snapshot()
+        assertEquals(1, state.committedSegments.size)
+        assertEquals("Hello.", state.committedSegments.single().sourceText)
+        assertEquals("你好。", state.committedSegments.single().translatedText)
+        assertEquals(1, state.liveSegments.size)
+        assertEquals("Next sentence", state.liveSegments.single().sourceText)
+        assertEquals("下一句", state.liveSegments.single().translatedText)
+    }
+
+    @Test fun translationCanContinueUpdatingWhileSourceTranscriptIsStable() {
+        val coordinator = SubtitleCoordinator()
+        val pairer = GeminiTranscriptPairer(coordinator) { 650L }
+        val active = token()
+        pairer.activate(active)
+        pairer.accept(GeminiLiveEvent.InputTranscript("Hello everyone", active))
+        pairer.accept(GeminiLiveEvent.OutputTranscript("大家好", active))
+        pairer.accept(GeminiLiveEvent.OutputTranscript("大家好，欢迎来到直播间", active))
+
+        val draft = coordinator.snapshot().liveSegments.single()
+        assertEquals("Hello everyone", draft.sourceText)
+        assertEquals("大家好，欢迎来到直播间", draft.translatedText)
+        assertEquals(2L, draft.revision)
+    }
+
 }
