@@ -47,6 +47,7 @@ internal object GeminiLiveProtocol {
                 message = error.optString("message", "Gemini Live API error")
             )
         }
+        // Subtitles consume the model's translated output transcription. Generated PCM audio is intentionally ignored.
         val server = root.optJSONObject("serverContent")
         if (server != null) {
             val input = server.optJSONObject("inputTranscription")?.optString("text")
