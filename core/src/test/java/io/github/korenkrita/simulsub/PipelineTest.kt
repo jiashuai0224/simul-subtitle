@@ -250,7 +250,7 @@ class PipelineTest {
             if (it.isFinal) completed.countDown()
         }, onOverload = { overloads.incrementAndGet() }, log = {
             events.add(it)
-        }, judgeEnds = false, maxPendingAudioMs = 2_000L,
+        }, judgeEnds = false, maxPendingAudioMs = 10_000L,
             clock = { now.get() }, maxMtQueueWaitMs = 5_000L)
         p.start()
         assertTrue(p.submitRecognizedText("first final segment", true, 1, 1, 1_000L, 1_000L))
