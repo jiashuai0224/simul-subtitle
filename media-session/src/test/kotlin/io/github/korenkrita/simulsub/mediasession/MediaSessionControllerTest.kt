@@ -122,6 +122,8 @@ class MediaSessionControllerTest {
         assertEquals(2, engines.size)
         assertEquals(token, engines.last().token)
         assertEquals(token, controller.activeSession())
+        assertTrue("buffered audio must wait for Gemini setupComplete", engines.last().sent.isEmpty())
+        engines.last().emit(GeminiLiveEvent.Ready(token))
         assertEquals(1, engines.last().sent.size)
         controller.close()
     }
