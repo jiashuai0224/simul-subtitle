@@ -7,13 +7,12 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
 
 /**
  * Raw WebSocket transport for Gemini 4 Live Translate.
- *
- * This class deliberately does not reconnect or finalize drafts. Session policy belongs to
- * MediaSessionController; transcript pairing and commit policy belong to SubtitleCoordinator.
+ * Reconnect and semantic finalization are intentionally owned by higher layers.
  */
 class Gemini4LiveTranslationEngine : LiveTranslationEngine {
     private enum class State { IDLE, CONNECTING, AWAITING_SETUP, READY, CLOSED }
@@ -24,6 +23,8 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
     @Volatile private var activeConfig: GeminiLiveConfig? = null
     @Volatile private var eventListener: GeminiLiveListener? = null
     @Volatile private var client: OkHttpClient? = null
+    private val audioLock = Any()
+    private val pendingAudio = ArrayDeque<ByteArray>()
 
     @Synchronized
     override fun connect(token: SessionToken, config: GeminiLiveConfig, listener: GeminiLiveListener) {
@@ -50,8 +51,7 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
                     return
                 }
                 state = State.AWAITING_SETUP
-                val setup = GeminiLiveProtocol.setup(config)
-                if (!webSocket.send(setup)) {
+                if (!webSocket.send(GeminiLiveProtocol.setup(config))) {
                     emit(GeminiLiveEvent.Failed("SEND_SETUP", "Unable to send Gemini setup message", token))
                     close()
                 }
@@ -63,16 +63,17 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                handleMessage(bytes.utf8(), activeToken ?: return)
+                if (webSocket !== socket || activeToken != token) return
+                handleMessage(bytes.utf8(), token)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (webSocket !== socket || activeToken != token) return
                 state = State.CLOSED
                 emit(GeminiLiveEvent.Failed(
-                    category = "WEBSOCKET",
-                    message = (t.message ?: "Gemini WebSocket failed").replace(config.apiKey, "[REDACTED]"),
-                    token = token
+                    "WEBSOCKET",
+                    (t.message ?: "Gemini WebSocket failed").replace(config.apiKey, "[REDACTED]"),
+                    token
                 ))
                 releaseTransport()
             }
@@ -86,14 +87,44 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
         })
     }
 
-    @Synchronized
     override fun sendPcm16kMono(pcm: ByteArray): Boolean {
-        if (state != State.READY || pcm.isEmpty()) return false
-        val ws = socket ?: return false
+        if (pcm.isEmpty()) return false
+        synchronized(audioLock) {
+            return when (state) {
+                State.READY -> sendNow(socket, pcm)
+                State.CONNECTING, State.AWAITING_SETUP -> {
+                    if (pendingAudio.size >= MAX_PENDING_AUDIO_CHUNKS) false
+                    else {
+                        pendingAudio.addLast(pcm.copyOf())
+                        true
+                    }
+                }
+                State.IDLE, State.CLOSED -> false
+            }
+        }
+    }
+
+    private fun sendNow(ws: WebSocket?, pcm: ByteArray): Boolean {
+        if (ws == null) return false
         return try {
             ws.send(GeminiLiveProtocol.audio(pcm))
         } catch (_: IllegalArgumentException) {
             false
+        }
+    }
+
+    private fun flushPendingAudio(ws: WebSocket, token: SessionToken) {
+        synchronized(audioLock) {
+            while (pendingAudio.isNotEmpty()) {
+                if (!sendNow(ws, pendingAudio.first())) {
+                    pendingAudio.clear()
+                    state = State.CLOSED
+                    emit(GeminiLiveEvent.Failed("AUDIO_SEND", "Unable to flush buffered PCM audio", token))
+                    ws.close(1011, "audio buffer flush failed")
+                    return
+                }
+                pendingAudio.removeFirst()
+            }
         }
     }
 
@@ -107,7 +138,8 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
         when (parsed) {
             ParsedMessage.SetupComplete -> {
                 state = State.READY
-                emit(GeminiLiveEvent.Ready(token))
+                flushPendingAudio(socket ?: return, token)
+                if (state == State.READY) emit(GeminiLiveEvent.Ready(token))
             }
             is ParsedMessage.Content -> {
                 parsed.inputTranscript?.let { emit(GeminiLiveEvent.InputTranscript(it, token)) }
@@ -119,6 +151,7 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
             is ParsedMessage.Error -> {
                 state = State.CLOSED
                 emit(GeminiLiveEvent.Failed(parsed.code, parsed.message, token))
+                synchronized(audioLock) { pendingAudio.clear() }
             }
             ParsedMessage.Ignored -> Unit
         }
@@ -128,7 +161,7 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
         try {
             eventListener?.onEvent(event)
         } catch (_: Throwable) {
-            // Consumer failures must not escape OkHttp's WebSocket callback thread.
+            // Consumer failures must not escape OkHttp's callback thread.
         }
     }
 
@@ -137,6 +170,7 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
         state = State.CLOSED
         socket?.close(1000, "client close")
         socket = null
+        synchronized(audioLock) { pendingAudio.clear() }
         releaseTransport()
         activeToken = null
         activeConfig = null
@@ -145,9 +179,14 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
     }
 
     private fun releaseTransport() {
+        synchronized(audioLock) { pendingAudio.clear() }
         socket = null
         client?.dispatcher?.executorService?.shutdown()
         client?.connectionPool?.evictAll()
         client = null
+    }
+
+    companion object {
+        private const val MAX_PENDING_AUDIO_CHUNKS = 50
     }
 }
