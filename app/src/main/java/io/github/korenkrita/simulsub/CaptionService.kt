@@ -94,8 +94,10 @@ class CaptionService : Service(), SessionHost {
             .onFailure { Log.w(TAG, "early playback capture start failed; will retry with the session", it) }
         running = true
         showOverlay()
+        // The user's explicit Start action is the manual video mode by default. A TikTok Hook event
+        // upgrades it to LIVE; an eligible media-session event upgrades it to automatic video mode.
         roomActive = true
-        contentSessions.activate(ContentMode.LIVE, ContentIdentity("com.ss.android.ugc.aweme", "live-room"))
+        contentSessions.activate(ContentMode.VIDEO_MANUAL, ContentIdentity("manual", "manual-start"))
         startCaptionSession()
         return START_NOT_STICKY
     }
