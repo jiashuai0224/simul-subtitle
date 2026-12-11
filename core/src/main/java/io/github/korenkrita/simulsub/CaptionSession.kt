@@ -669,21 +669,29 @@ class CaptionSession(private val host: SessionHost) {
                                 // Gemini hypothesis must not re-display or re-append the same prefix.
                                 liveInterimSegmenter.commit(cut.text)
                                 liveInterim = cut.remainder
-                                liveAudioSamples = 0L
+                                val totalChars = (cut.text.length + cut.remainder.length).coerceAtLeast(1)
+                                val remainingAudioMs = if (cut.remainder.isEmpty()) 0L else
+                                    (audioMs * cut.remainder.length / totalChars).coerceAtMost(2_000L)
                                 if (accepted) {
+                                    // The tail is already represented in this rolling hypothesis. Carry a bounded
+                                    // share of its audio duration forward so it does not wait another full 3 seconds.
+                                    liveAudioSamples = remainingAudioMs * 16L
                                     liveSegmentId = 0L
                                     liveRevision = 0
                                     log?.write(mapOf("ev" to "gemini_interim_segment_committed", "seg" to segment,
                                         "rev" to revision, "chars" to cut.text.length, "remaining_chars" to cut.remainder.length,
-                                        "audio_ms" to audioMs, "cut_reason" to cut.reason))
+                                        "audio_ms" to audioMs, "remaining_audio_ms_estimated" to remainingAudioMs,
+                                        "cut_reason" to cut.reason))
                                     if (cut.remainder.isNotEmpty()) {
                                         liveSegmentId = nextSegmentId.incrementAndGet()
                                         lastLiveSegmentId = liveSegmentId
                                         liveRevision = 1
                                         pl.submitRecognizedText(cut.remainder, false, liveSegmentId, liveRevision,
-                                            liveAudioEndAt, 0L, liveAudioEstimated)
+                                            liveAudioEndAt, remainingAudioMs, liveAudioEstimated)
                                     }
                                 } else {
+                                    // Keep the whole unaccepted duration attached to the retained final text.
+                                    liveAudioSamples = audioMs * 16L
                                     liveRejectedFinalText = appendLiveDelta(liveRejectedFinalText, cut.text)
                                     liveFinalRejected = true
                                     log?.write(mapOf("ev" to "gemini_interim_segment_rejected", "seg" to segment,
