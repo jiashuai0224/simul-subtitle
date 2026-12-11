@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Receives small PCM frames forwarded by the LSPosed target-process adapter. */
 class HookAudioFrameReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (!HookBroadcastSecurity.isTikTokSender(this, context)) return
         val pcm = intent.getByteArrayExtra(EXTRA_PCM) ?: return
         val timestamp = intent.getLongExtra(EXTRA_CAPTURE_TIMESTAMP_MS, -1L)
         if (timestamp < 0) return
