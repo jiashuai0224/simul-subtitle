@@ -71,7 +71,7 @@ class Gemini4LiveTranslationEngine : LiveTranslationEngine {
                 if (webSocket !== socket || activeToken != token) return
                 state = State.CLOSED
                 emit(GeminiLiveEvent.Failed(
-                    "WEBSOCKET",
+                    response?.code?.let { "HTTP_${it}" } ?: "WEBSOCKET",
                     (t.message ?: "Gemini WebSocket failed").replace(config.apiKey, "[REDACTED]"),
                     token
                 ))
