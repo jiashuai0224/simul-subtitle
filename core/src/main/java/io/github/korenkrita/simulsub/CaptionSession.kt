@@ -40,6 +40,8 @@ interface LiveAsr : AutoCloseable {
         fun onFinal(text: String)
         /** Direct source/target transcript pair from a speech-to-speech translation model. */
         fun onTranslated(original: String, translated: String, isFinal: Boolean) {}
+        /** The live model discarded an unconfirmed partial turn after transport/session interruption. */
+        fun onStreamReset() {}
         fun onTurnComplete()
         fun onStatus(message: String)
         fun onError(message: String)
@@ -800,6 +802,22 @@ class CaptionSession(private val host: SessionHost) {
                                     "rev" to revision, "chars" to part.length, "audio_ms" to audioMs))
                                 setStatus("⚠ 已识别到语音，但翻译队列已满；正在保留最后一段识别文本")
                             }
+                        }
+                    }
+                    override fun onStreamReset() {
+                        if (localFallback.get() || discardPendingOnStop) return
+                        synchronized(callbackLock) {
+                            // A reconnect is not a sentence boundary. Remove only the unfinished live draft;
+                            // confirmed history remains immutable and the next connection starts a fresh segment.
+                            if (translatedSegmentId != 0L) {
+                                translatedRevision++
+                                if (board.clearDraft(translatedSegmentId, translatedRevision)) refresh()
+                            }
+                            translatedSegmentId = 0L
+                            translatedRevision = 0
+                            translatedStartedAt = 0L
+                            liveAudioSamples = 0L
+                            liveInSpeech = false
                         }
                     }
                     override fun onTurnComplete() {
