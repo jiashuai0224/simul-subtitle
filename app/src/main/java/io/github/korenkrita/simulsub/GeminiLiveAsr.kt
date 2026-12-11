@@ -158,9 +158,9 @@ class GeminiLiveAsr(
                 val activity = JSONObject()
                     .put("disabled", false)
                     .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                    .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                    .put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
                     .put("prefixPaddingMs", 40)
-                    .put("silenceDurationMs", 700)
+                    .put("silenceDurationMs", 1_000)
                 val setup = JSONObject()
                     .put("model", model)
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put(
