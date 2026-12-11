@@ -163,6 +163,7 @@ class MediaSessionController(
                     if (isRetryable(event)) scheduleReconnectLocked(engine, token)
                     else {
                         activeEngine = null
+                        engineReady = false
                         runCatching { engine.close() }
                         pendingAudio.clear()
                     }
