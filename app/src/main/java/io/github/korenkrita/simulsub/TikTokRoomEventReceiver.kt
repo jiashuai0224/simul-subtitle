@@ -17,6 +17,12 @@ class TikTokRoomEventReceiver : BroadcastReceiver() {
             "LIVE_FRAGMENT_HIDDEN" -> false
             else -> return
         }
+        // Remember the last observed TikTok state so starting SimulSub while already inside a LIVE
+        // room still selects the LIVE source; the receiver never starts capture or requests projection.
+        context.getSharedPreferences("jpsub", Context.MODE_PRIVATE).edit()
+            .putBoolean("hookLiveActive", active)
+            .putLong("hookLiveEventAt", System.currentTimeMillis())
+            .apply()
         // Do not start a non-foreground capture service when SimulSub is not active.
         if (!CaptionService.running) return
         val service = Intent(context, CaptionService::class.java)
