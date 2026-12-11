@@ -7,7 +7,11 @@ import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveConfig
 import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveEvent
 import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveListener
 import io.github.korenkrita.simulsub.engine.gemini.LiveTranslationEngine
+import java.util.ArrayDeque
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 fun interface LiveTranslationEngineFactory {
     fun create(): LiveTranslationEngine
@@ -21,16 +25,25 @@ interface MediaSessionListener {
 }
 
 /**
- * Unifies LIVE-room and ordinary-video lifecycle. Media adapters only need to provide a stable MediaKey.
- * The active token is invalidated synchronously before old transport teardown starts.
+ * Unifies LIVE-room and ordinary-video lifecycle. A transport reconnect retains the logical session token,
+ * while media changes increment the epoch immediately so callbacks from the previous media are rejected.
  */
 class MediaSessionController(
     private val engineFactory: LiveTranslationEngineFactory,
-) {
+) : AutoCloseable {
     private val lock = Any()
+    private val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "simulsub-media-reconnect").apply { isDaemon = true }
+    }
+    private val pendingAudio = ArrayDeque<ByteArray>()
     private var epoch = 0L
     private var activeToken: SessionToken? = null
     private var activeEngine: LiveTranslationEngine? = null
+    private var activeConfig: GeminiLiveConfig? = null
+    private var activeListener: MediaSessionListener? = null
+    private var reconnectFuture: ScheduledFuture<*>? = null
+    private var reconnectAttempts = 0
+    private var droppedAudioFrames = 0L
 
     fun start(mediaKey: MediaKey, config: GeminiLiveConfig, listener: MediaSessionListener): SessionToken {
         val previous: SessionToken?
@@ -42,30 +55,134 @@ class MediaSessionController(
             if (current != null && current.mediaKey == mediaKey) return current
             previous = current
             oldEngine = activeEngine
+            reconnectFuture?.cancel(false)
+            reconnectFuture = null
+            reconnectAttempts = 0
+            pendingAudio.clear()
             epoch += 1
-            token = SessionToken(
-                sessionId = SessionId(UUID.randomUUID().toString()),
-                epoch = epoch,
-                mediaKey = mediaKey,
-            )
-            // Invalidate old callbacks before touching the old socket.
-            activeToken = token
+            token = SessionToken(SessionId(UUID.randomUUID().toString()), epoch, mediaKey)
             newEngine = engineFactory.create()
+            activeToken = token
             activeEngine = newEngine
+            activeConfig = config
+            activeListener = listener
         }
-
-        oldEngine?.close()
-        listener.onMediaChanged(previous, token)
-        newEngine.connect(token, config, GeminiLiveListener { event ->
-            synchronized(lock) {
-                if (activeToken == event.token) listener.onEngineEvent(event)
+        runCatching { oldEngine?.close() }
+        synchronized(lock) {
+            if (activeToken != token || activeEngine !== newEngine) {
+                runCatching { newEngine.close() }
+                return token
             }
-        })
+            runCatching { listener.onMediaChanged(previous, token) }
+            connectLocked(token, newEngine, config, listener)
+        }
         return token
     }
 
     fun sendPcm16kMono(pcm: ByteArray): Boolean = synchronized(lock) {
-        if (activeToken == null) false else activeEngine?.sendPcm16kMono(pcm) == true
+        if (activeToken == null || pcm.isEmpty()) return@synchronized false
+        val engine = activeEngine
+        if (engine == null || reconnectFuture != null) {
+            return@synchronized enqueueAudio(pcm)
+        }
+        val accepted = engine.sendPcm16kMono(pcm)
+        if (!accepted && reconnectFuture != null) enqueueAudio(pcm) else accepted
+    }
+
+    private fun connectLocked(
+        token: SessionToken,
+        engine: LiveTranslationEngine,
+        config: GeminiLiveConfig,
+        listener: MediaSessionListener,
+    ) {
+        try {
+            engine.connect(token, config, GeminiLiveListener { event -> handleEngineEvent(engine, token, event) })
+            drainPendingAudioLocked(engine)
+        } catch (t: Throwable) {
+            safeNotify(listener, GeminiLiveEvent.Failed(
+                "CONNECT",
+                (t.message ?: "Unable to connect Gemini Live").replace(config.apiKey, "[REDACTED]"),
+                token
+            ))
+            scheduleReconnectLocked(engine, token)
+        }
+    }
+
+    private fun handleEngineEvent(
+        engine: LiveTranslationEngine,
+        token: SessionToken,
+        event: GeminiLiveEvent,
+    ) {
+        synchronized(lock) {
+            if (activeToken != token || activeEngine !== engine) return
+            val listener = activeListener ?: return
+            safeNotify(listener, event)
+            when (event) {
+                is GeminiLiveEvent.Ready -> {
+                    reconnectAttempts = 0
+                    drainPendingAudioLocked(engine)
+                }
+                is GeminiLiveEvent.GoAway,
+                is GeminiLiveEvent.Closed -> scheduleReconnectLocked(engine, token)
+                is GeminiLiveEvent.Failed -> {
+                    if (isRetryable(event)) scheduleReconnectLocked(engine, token)
+                    else {
+                        activeEngine = null
+                        runCatching { engine.close() }
+                        pendingAudio.clear()
+                    }
+                }
+                is GeminiLiveEvent.InputTranscript,
+                is GeminiLiveEvent.OutputTranscript,
+                is GeminiLiveEvent.TurnCompleted,
+                is GeminiLiveEvent.ResumptionHandle -> Unit
+            }
+        }
+    }
+
+    private fun isRetryable(event: GeminiLiveEvent.Failed): Boolean {
+        val code = event.category.toIntOrNull()
+        return event.category in setOf("WEBSOCKET", "AUDIO_SEND", "CONNECT") ||
+            code == 429 || (code != null && code >= 500)
+    }
+
+    private fun scheduleReconnectLocked(engine: LiveTranslationEngine, token: SessionToken) {
+        if (activeToken != token || activeEngine !== engine || reconnectFuture != null) return
+        activeEngine = null
+        runCatching { engine.close() }
+        val delay = (500L shl reconnectAttempts.coerceAtMost(4)).coerceAtMost(8_000L)
+        reconnectAttempts += 1
+        reconnectFuture = scheduler.schedule({
+            synchronized(lock) {
+                reconnectFuture = null
+                if (activeToken != token) return@synchronized
+                val config = activeConfig ?: return@synchronized
+                val listener = activeListener ?: return@synchronized
+                val replacement = engineFactory.create()
+                activeEngine = replacement
+                connectLocked(token, replacement, config, listener)
+            }
+        }, delay, TimeUnit.MILLISECONDS)
+    }
+
+    private fun enqueueAudio(pcm: ByteArray): Boolean {
+        if (pendingAudio.size >= MAX_PENDING_AUDIO_CHUNKS) {
+            pendingAudio.removeFirst()
+            droppedAudioFrames += 1
+        }
+        pendingAudio.addLast(pcm.copyOf())
+        return true
+    }
+
+    private fun drainPendingAudioLocked(engine: LiveTranslationEngine) {
+        while (pendingAudio.isNotEmpty()) {
+            if (!engine.sendPcm16kMono(pendingAudio.first())) return
+            pendingAudio.removeFirst()
+        }
+    }
+
+    private fun safeNotify(listener: MediaSessionListener, event: GeminiLiveEvent) {
+        runCatching { listener.onEngineEvent(event) }
     }
 
     fun stop(listener: MediaSessionListener? = null) {
@@ -76,12 +193,29 @@ class MediaSessionController(
             if (previous == null) return
             activeToken = null
             epoch += 1
+            reconnectFuture?.cancel(false)
+            reconnectFuture = null
+            reconnectAttempts = 0
             oldEngine = activeEngine
             activeEngine = null
+            activeConfig = null
+            activeListener = null
+            pendingAudio.clear()
         }
-        oldEngine?.close()
-        listener?.onSessionStopped(previous)
+        runCatching { oldEngine?.close() }
+        listener?.let { runCatching { it.onSessionStopped(previous) } }
     }
 
     fun activeSession(): SessionToken? = synchronized(lock) { activeToken }
+
+    fun droppedAudioFrameCount(): Long = synchronized(lock) { droppedAudioFrames }
+
+    override fun close() {
+        stop()
+        scheduler.shutdownNow()
+    }
+
+    companion object {
+        private const val MAX_PENDING_AUDIO_CHUNKS = 50
+    }
 }
