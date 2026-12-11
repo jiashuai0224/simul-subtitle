@@ -76,9 +76,12 @@ class GeminiTranscriptPairer(
                 emitPairedRevision()
             }
             is GeminiLiveEvent.TurnCompleted -> finishTurn()
+            // A transport interruption is not a media/session boundary. Keep the visible draft
+            // and transcript buffers so a reconnect/resumed stream can continue the same segment.
+            // Explicit stop or media replacement calls stopSession/activate and clears it safely.
             is GeminiLiveEvent.GoAway,
             is GeminiLiveEvent.Closed,
-            is GeminiLiveEvent.Failed -> discardIncompleteTurn()
+            is GeminiLiveEvent.Failed,
             is GeminiLiveEvent.Ready,
             is GeminiLiveEvent.ResumptionHandle -> emptyList()
         }
