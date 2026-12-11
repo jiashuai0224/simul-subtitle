@@ -62,6 +62,10 @@ class CaptionService : Service(), SessionHost {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_MEDIA_SESSION) {
+            handleMediaSessionEvent(intent)
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_ROOM_EVENT) {
             handleRoomEvent(intent.getBooleanExtra(EXTRA_ROOM_ACTIVE, true),
                 intent.getBooleanExtra(EXTRA_FORCE_NEW_ROOM, false))
@@ -534,6 +538,26 @@ class CaptionService : Service(), SessionHost {
         main.post { onDisplayChanged?.invoke() } // after the new window bounds are in effect
     }
 
+    private var lastMediaIdentity: ContentIdentity? = null
+    private var lastMediaTitle: String = ""
+
+    private fun handleMediaSessionEvent(intent: Intent) {
+        if (!prefs.autoVideoCapture || !running) return
+        if (contentSessions.current().mode == ContentMode.LIVE) return // TikTok LIVE Hook always wins.
+        val playing = intent.getBooleanExtra(EXTRA_MEDIA_PLAYING, false)
+        if (!playing) {
+            if (contentSessions.current().mode == ContentMode.VIDEO_AUTO) deactivateContent(ContentMode.VIDEO_AUTO)
+            return
+        }
+        val pkg = intent.getStringExtra(EXTRA_MEDIA_PACKAGE).orEmpty()
+        val mediaId = intent.getStringExtra(EXTRA_MEDIA_ID).orEmpty()
+        if (pkg.isBlank() || mediaId.isBlank()) return
+        val identity = ContentIdentity(pkg, mediaId)
+        lastMediaIdentity = identity
+        lastMediaTitle = intent.getStringExtra(EXTRA_MEDIA_TITLE).orEmpty()
+        activateVideoContent(identity, automatic = true)
+    }
+
     private fun handleRoomEvent(active: Boolean, forceNewRoom: Boolean) {
         pendingRoomLeave?.let(main::removeCallbacks)
         pendingRoomLeave = null
@@ -690,6 +714,11 @@ class CaptionService : Service(), SessionHost {
         /** flips the running session's pause */
         const val ACTION_PAUSE = "pause"
         private const val FORCE_ROOM_DEDUPE_MS = 350L
+        const val ACTION_MEDIA_SESSION = "io.github.korenkrita.simulsub.action.MEDIA_SESSION"
+        const val EXTRA_MEDIA_PACKAGE = "media_package"
+        const val EXTRA_MEDIA_ID = "media_id"
+        const val EXTRA_MEDIA_TITLE = "media_title"
+        const val EXTRA_MEDIA_PLAYING = "media_playing"
         const val ACTION_ROOM_EVENT = "io.github.korenkrita.simulsub.action.ROOM_EVENT"
         const val EXTRA_ROOM_ACTIVE = "room_active"
         const val EXTRA_FORCE_NEW_ROOM = "force_new_room"
