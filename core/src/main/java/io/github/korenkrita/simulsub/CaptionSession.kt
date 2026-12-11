@@ -51,6 +51,8 @@ interface LiveAsr : AutoCloseable {
 
 interface SpeechModels {
     val asr: Asr
+    /** Whether this platform has a usable local recognizer when Gemini is unavailable. */
+    val supportsLocalAsrFallback: Boolean get() = true
     /** Silero VAD: the probability that [frame] is speech */
     fun vadProb(frame: FloatArray): Float
     /** Optional cloud streaming ASR; Android requires this provider and has no local transcription fallback. */
@@ -581,7 +583,8 @@ class CaptionSession(private val host: SessionHost) {
             // with Jev the forced cut asks first and an "unfinished" head may grow to twice this (10 s); without Jev it
             // now cuts at 5 s rather than 7 s, reducing the worst-case wait during continuous speech.
             // An utterance that starts while Jev is paused (its key is missing) is cut as without Jev.
-            val localFallback = java.util.concurrent.atomic.AtomicBoolean(false)
+            val allowLocalFallback = m.supportsLocalAsrFallback
+            val localFallback = java.util.concurrent.atomic.AtomicBoolean(allowLocalFallback)
             localFallbackForClose = localFallback
             // Once a Live connection fails, stay on local ASR for this session. This avoids late local jobs racing
             // already-confirmed Gemini captions after an automatic reconnect.
@@ -603,7 +606,7 @@ class CaptionSession(private val host: SessionHost) {
             // If the user stops before Gemini has produced any transcript, finish the short local safety cache
             // instead of silently throwing away speech captured during a slow initial handshake.
             replayPreReadyOnFinish = {
-                if (!localFallback.get() && !cloudOutputSeen.get()) {
+                if (allowLocalFallback && !localFallback.get() && !cloudOutputSeen.get()) {
                     val cached = synchronized(localCacheLock) {
                         val items = localCache.values.map { it.copy(samples = it.samples.copyOf()) }
                         localCache.clear()
@@ -809,22 +812,49 @@ class CaptionSession(private val host: SessionHost) {
                     }
                     override fun onError(message: String) {
                         fallbackLocked.set(true)
-                        // Android uses Gemini as its only speech recognizer. Do not replay buffered audio
-                        // through the shared local-ASR pipeline; wait for Gemini's reconnect lifecycle.
-                        synchronized(localCacheLock) {
+                        if (!allowLocalFallback) {
+                            synchronized(localCacheLock) {
+                                localCache.clear()
+                                localCacheSamples = 0L
+                            }
+                            host.logWarn("Gemini Live ASR unavailable; Android local fallback is disabled: $message")
+                            setStatus("⚠ Gemini 识别暂不可用，正在等待云端恢复：$message")
+                            return
+                        }
+                        var activeLocal = -1L
+                        var cloudSegment = 0L
+                        synchronized(callbackLock) {
+                            activeLocal = activeLocalSegmentId
+                            cloudSegment = liveSegmentId
+                            if (cloudSegment > 0 && activeLocal >= 0) localIds[activeLocal] = cloudSegment
+                        }
+                        localFallback.set(true)
+                        val replay = synchronized(localCacheLock) {
+                            val candidates = if (!geminiReadyOnce.get()) {
+                                localCache.entries.map { it.key to it.value }
+                            } else if (activeLocal >= 0) {
+                                localCache[activeLocal]?.let { listOf(activeLocal to it) }.orEmpty()
+                            } else emptyList()
                             localCache.clear()
                             localCacheSamples = 0L
+                            candidates.map { (localId, job) ->
+                                val id = if (localId == activeLocal && cloudSegment > 0) cloudSegment
+                                    else localIds.computeIfAbsent(localId) { nextSegmentId.incrementAndGet() }
+                                localIds[localId] = id
+                                replayedLocalRevision[localId] = job.revision
+                                job.copy(segmentId = id)
+                            }
                         }
-                        host.logWarn("Gemini Live ASR unavailable; local fallback is disabled: $message")
-                        setStatus("⚠ Gemini 识别暂不可用，正在等待云端恢复：${message}")
-                    }
-                })
+                        runCatching { liveForClose?.close() }
+                        replay.forEach { pl.submit(it) }
+                        setStatus("⚠ Gemini 识别暂不可用，已切换本地语音识别：$message")
+                    }                })
             }.onFailure {
                 host.logWarn("Gemini Live ASR initialization failed", it)
                 setStatus("⚠ Gemini 初始化失败：${it.message}")
             }.getOrNull()
             liveForClose = liveClient
-            if (liveClient == null) {
+            if (liveClient == null && !allowLocalFallback) {
                 setStatus("⚠ Gemini 语音识别未配置或初始化失败，请检查 Gemini API Key")
                 throw IllegalStateException("Gemini Live ASR unavailable; Android has no local ASR fallback")
             }
@@ -834,10 +864,11 @@ class CaptionSession(private val host: SessionHost) {
                 localFallback.set(false)
                 runCatching { liveClient.start() }.onFailure {
                     fallbackLocked.set(true)
-                    localFallback.set(false)
-                    runCatching { liveClient.close() }
+                    localFallback.set(allowLocalFallback)
+                    if (allowLocalFallback) runCatching { liveClient.close() }
                     host.logWarn("Gemini Live ASR start failed", it)
-                    setStatus("⚠ Gemini 连接失败，等待云端恢复：${it.message}")
+                    setStatus(if (allowLocalFallback) "⚠ Gemini 连接失败，已切换本地语音识别：${it.message}"
+                        else "⚠ Gemini 连接失败，等待云端恢复：${it.message}")
                 }
             }
             val seg = Segmenter({ job ->
@@ -848,7 +879,7 @@ class CaptionSession(private val host: SessionHost) {
                         val replayedRevision = replayedLocalRevision[job.segmentId]
                         submitLocal = replayedRevision == null || job.revision > replayedRevision
                         if (job.isFinal) replayedLocalRevision.remove(job.segmentId)
-                    } else {
+                    } else if (allowLocalFallback) {
                         val cached = job.copy(samples = job.samples.copyOf())
                         val replaced = localCache.put(job.segmentId, cached)
                         localCacheSamples -= replaced?.samples?.size ?: 0
@@ -920,9 +951,9 @@ class CaptionSession(private val host: SessionHost) {
                         if (geminiChunkUsed == geminiChunk.size) {
                             runCatching { liveClient.sendAudio(geminiChunk.copyOf()) }.onFailure {
                                 fallbackLocked.set(true)
-                                localFallback.set(false)
-                                runCatching { liveClient.close() }
-                                host.logWarn("Gemini audio send failed; awaiting cloud reconnect", it)
+                                localFallback.set(allowLocalFallback)
+                                if (allowLocalFallback) runCatching { liveClient.close() }
+                                host.logWarn("Gemini audio send failed; ${if (allowLocalFallback) "using local ASR" else "awaiting cloud reconnect"}", it)
                             }
                             geminiChunkUsed = 0
                         }
