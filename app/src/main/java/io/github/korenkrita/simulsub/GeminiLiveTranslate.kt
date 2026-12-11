@@ -153,6 +153,8 @@ class GeminiLiveTranslate(
             val root = JSONObject(raw)
             root.optJSONObject("error")?.let { error ->
                 val code = error.optInt("code", -1)
+                setupTimeout?.cancel(false)
+                setupTimeout = null
                 diagnostic("api_error code=$code")
                 if (code in 400..499 && code != 429) {
                     socket = null
