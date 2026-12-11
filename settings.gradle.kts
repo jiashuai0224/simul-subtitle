@@ -5,4 +5,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "simul-subtitle"
-include(":core", ":app", ":desktop", ":domain", ":subtitle-coordinator", ":engine-gemini", ":media-session")
+include(":core", ":app", ":desktop", ":domain", ":subtitle-coordinator", ":engine-gemini", ":media-session", ":storage-android")
