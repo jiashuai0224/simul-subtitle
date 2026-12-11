@@ -546,11 +546,8 @@ class CaptionService : Service(), SessionHost {
         if (!running) return
         if (contentSessions.current().mode == ContentMode.LIVE) return // TikTok LIVE Hook always wins.
         val playing = intent.getBooleanExtra(EXTRA_MEDIA_PLAYING, false)
-        if (!playing) {
-            if (prefs.autoVideoCapture && contentSessions.current().mode == ContentMode.VIDEO_AUTO)
-                deactivateContent(ContentMode.VIDEO_AUTO)
-            return
-        }
+        // Paused/buffering sessions are not content changes. Keep the same generation and history.
+        if (!playing) return
         val pkg = intent.getStringExtra(EXTRA_MEDIA_PACKAGE).orEmpty()
         val mediaId = intent.getStringExtra(EXTRA_MEDIA_ID).orEmpty()
         if (pkg.isBlank() || mediaId.isBlank()) return
@@ -643,7 +640,7 @@ class CaptionService : Service(), SessionHost {
      */
     private fun restartCaptionSession() {
         overlay?.setLines(listOf(CaptionOverlayView.Line(
-            if (roomActive) "正在切换直播间…" else "等待进入直播间…", null, false, -1L)), null)
+            if (roomActive) "正在切换内容…" else "等待播放内容…", null, false, -1L)), null)
         val old = session
         if (old != null) {
             old.stopForRoomSwitch()
@@ -712,6 +709,16 @@ class CaptionService : Service(), SessionHost {
             .setContentText(if (paused) "声音不再识别；点「继续」接着出字幕" else "点字幕可调整样式；点这里的「停止」结束")
             .setContentIntent(PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .apply { if (!ended) addAction(Notification.Action.Builder(null, if (paused) "继续" else "暂停", pause).build()) }
+            .apply {
+                if (lastMediaIdentity != null && contentSessions.current().mode != ContentMode.LIVE) {
+                    val manual = PendingIntent.getService(
+                        this@CaptionService, 3,
+                        Intent(this@CaptionService, CaptionService::class.java).setAction(ACTION_MANUAL_VIDEO),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                    addAction(Notification.Action.Builder(null, "手动视频字幕", manual).build())
+                }
+            }
             .addAction(Notification.Action.Builder(null, "停止", stop).build())
             .setOngoing(true)
             .build()
@@ -728,7 +735,8 @@ class CaptionService : Service(), SessionHost {
         /** flips the running session's pause */
         const val ACTION_PAUSE = "pause"
         private const val FORCE_ROOM_DEDUPE_MS = 350L
-        const val ACTION_MANUAL_VIDEO = "manual_video"\n        const val ACTION_MEDIA_SESSION = "io.github.korenkrita.simulsub.action.MEDIA_SESSION"
+        const val ACTION_MANUAL_VIDEO = "manual_video"
+        const val ACTION_MEDIA_SESSION = "io.github.korenkrita.simulsub.action.MEDIA_SESSION"
         const val EXTRA_MEDIA_PACKAGE = "media_package"
         const val EXTRA_MEDIA_ID = "media_id"
         const val EXTRA_MEDIA_TITLE = "media_title"
