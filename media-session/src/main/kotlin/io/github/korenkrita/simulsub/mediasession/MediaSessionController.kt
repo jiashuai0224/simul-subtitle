@@ -84,7 +84,7 @@ class MediaSessionController(
                 return token
             }
             runCatching { listener.onMediaChanged(previous, token) }
-            connectLocked(token, newEngine, config, listener)
+            connectLocked(token, newEngine, activeConfig ?: config, listener)
         }
         return token
     }
