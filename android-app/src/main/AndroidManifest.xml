@@ -9,6 +9,9 @@
         android:allowBackup="false"
         android:label="SimulSub"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription" android:value="TikTok LIVE lifecycle integration for SimulSub" />
+        <meta-data android:name="xposedminversion" android:value="93" />
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -21,6 +24,14 @@
             android:name=".SubtitleForegroundService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <receiver
+            android:name=".TikTokRoomEventReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.korenkrita.simulsub.action.TIKTOK_ROOM_EVENT" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".HookMediaEventReceiver"
             android:enabled="true"
