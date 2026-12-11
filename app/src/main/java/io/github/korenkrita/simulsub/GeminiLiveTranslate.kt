@@ -107,6 +107,7 @@ class GeminiLiveTranslate(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (socket === webSocket && running.get()) {
                     ready = false
+                    socket = null
                     flushAsFinal()
                     scheduleReconnect("socket closed: $code")
                 }
@@ -115,9 +116,14 @@ class GeminiLiveTranslate(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (socket === webSocket && running.get()) {
                     ready = false
+                    socket = null
                     diagnostic("socket_failure code=${response?.code ?: -1} type=${t.javaClass.simpleName}")
                     flushAsFinal()
-                    scheduleReconnect("network failure")
+                    if (response?.code in 400..499 && response?.code != 429) {
+                        listener.onError("Gemini Live Translate 连接错误 ${response?.code}")
+                    } else {
+                        scheduleReconnect("network failure")
+                    }
                 }
             }
         })
@@ -132,6 +138,8 @@ class GeminiLiveTranslate(
                 val code = error.optInt("code", -1)
                 diagnostic("api_error code=$code")
                 if (code in 400..499 && code != 429) {
+                    socket = null
+                    source.close(1008, "API error")
                     listener.onError("Gemini Live Translate API 错误 $code")
                 } else {
                     listener.onStatus("Gemini 4 翻译连接暂时中断，正在重连…")

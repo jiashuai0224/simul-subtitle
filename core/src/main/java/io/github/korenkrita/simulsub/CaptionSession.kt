@@ -666,7 +666,7 @@ class CaptionSession(private val host: SessionHost) {
                                 isFinal = isFinal,
                                 ja = source,
                                 zh = target,
-                                timing = Timing(audioMs, 0L, 0L, 0L, 0L, elapsedMs),
+                                timing = Timing(audioMs, 0L, 0L, 0L, 0L, elapsedMs, elapsedMs),
                                 audioEndAt = liveAudioEndAt,
                                 timeEstimated = liveAudioEstimated,
                             ), log)
