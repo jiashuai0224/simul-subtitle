@@ -10,28 +10,23 @@ import android.media.projection.MediaProjection
 import io.github.korenkrita.simulsub.domain.PcmAudioFrame
 import java.util.concurrent.atomic.AtomicBoolean
 
-interface PlaybackCaptureListener {
-    fun onFrame(frame: PcmAudioFrame)
-    fun onCaptureError(message: String, cause: Throwable?)
-}
-
 /**
- * One service-owned playback recorder. Media sessions subscribe by toggling acceptance; the recorder itself
- * remains independent of LIVE/video session teardown, allowing immediate handoff between media identities.
- * No audio is queued while acceptance is disabled.
+ * Android MediaProjection playback capture adapter. It stays alive across media-session changes;
+ * only frame delivery is gated. No audio is queued while acceptance is disabled.
  */
 class PlaybackAudioCapture(
     private val projection: MediaProjection,
-    private val listener: PlaybackCaptureListener,
-) : AutoCloseable {
+) : PcmAudioSource {
     private val running = AtomicBoolean(false)
     private val accepting = AtomicBoolean(false)
+    @Volatile private var listener: PlaybackCaptureListener? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var reader: Thread? = null
     @Volatile private var latestTimestampMs = 0L
 
     @SuppressLint("MissingPermission")
-    fun start() {
+    override fun start(listener: PlaybackCaptureListener) {
+        this.listener = listener
         check(running.compareAndSet(false, true)) { "Playback capture already started" }
         try {
             val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
@@ -74,17 +69,16 @@ class PlaybackAudioCapture(
                 runCatching { it.release() }
             }
             recorder = null
-            listener.onCaptureError(t.message ?: "Unable to start playback capture", t)
+            runCatching { listener.onCaptureError(t.message ?: "Unable to start playback capture", t) }
             throw t
         }
     }
 
-    /** Disable capture delivery outside an active media identity; no pre-roll is retained. */
-    fun setAcceptingAudio(active: Boolean) {
+    override fun setAcceptingAudio(active: Boolean) {
         accepting.set(active)
     }
 
-    fun latestCaptureTimestampMs(): Long = latestTimestampMs
+    override fun latestCaptureTimestampMs(): Long = latestTimestampMs
 
     private fun captureLoop(audioRecord: AudioRecord) {
         val buffer = ByteArray(FRAME_BYTES)
@@ -110,18 +104,20 @@ class PlaybackAudioCapture(
                 latestTimestampMs = capturedAtMs
                 if (accepting.get()) {
                     runCatching {
-                        listener.onFrame(
+                        listener?.onFrame(
                             PcmAudioFrame(
                                 pcm16kMono = buffer.copyOf(alignedCount),
                                 captureTimestampMs = capturedAtMs,
                             )
                         )
-                    }.onFailure { listener.onCaptureError(it.message ?: "Audio frame consumer failed", it) }
+                    }.onFailure {
+                        runCatching { listener?.onCaptureError(it.message ?: "Audio frame consumer failed", it) }
+                    }
                 }
             }
         } catch (t: Throwable) {
             if (running.get()) {
-                listener.onCaptureError(t.message ?: "Playback audio capture failed", t)
+                runCatching { listener?.onCaptureError(t.message ?: "Playback audio capture failed", t) }
             }
         } finally {
             running.set(false)
@@ -135,6 +131,7 @@ class PlaybackAudioCapture(
     fun stop() {
         if (!running.compareAndSet(true, false)) {
             accepting.set(false)
+            listener = null
             return
         }
         accepting.set(false)
@@ -146,6 +143,7 @@ class PlaybackAudioCapture(
             recorder?.let { runCatching { it.release() } }
             recorder = null
         }
+        listener = null
     }
 
     override fun close() = stop()
@@ -153,7 +151,7 @@ class PlaybackAudioCapture(
     companion object {
         const val SAMPLE_RATE = 16_000
         private const val BYTES_PER_SAMPLE = 2
-        private const val FRAME_BYTES = 3_200 // 100 ms at 16 kHz, mono, PCM16
+        private const val FRAME_BYTES = 3_200
         private const val NANOS_PER_SECOND = 1_000_000_000L
         private const val NANOS_PER_MILLI = 1_000_000L
         private const val STOP_JOIN_TIMEOUT_MS = 1_000L
