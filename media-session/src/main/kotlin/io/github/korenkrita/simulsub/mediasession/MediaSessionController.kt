@@ -72,7 +72,8 @@ class MediaSessionController(
             newEngine = engineFactory.create()
             activeToken = token
             activeEngine = newEngine
-            activeConfig = config
+            // A different media identity must never inherit the previous media's Gemini handle.
+            activeConfig = config.copy(resumptionHandle = null)
             activeListener = listener
             minimumAudioTimestampMs = audioTimestampAtMediaSwitchMs
         }
@@ -159,10 +160,13 @@ class MediaSessionController(
                         pendingAudio.clear()
                     }
                 }
+                is GeminiLiveEvent.ResumptionHandle -> {
+                    // Gemini periodically rotates resumable handles. Keep only the latest valid one.
+                    activeConfig = activeConfig?.copy(resumptionHandle = event.handle)
+                }
                 is GeminiLiveEvent.InputTranscript,
                 is GeminiLiveEvent.OutputTranscript,
-                is GeminiLiveEvent.TurnCompleted,
-                is GeminiLiveEvent.ResumptionHandle -> Unit
+                is GeminiLiveEvent.TurnCompleted -> Unit
             }
         }
     }
