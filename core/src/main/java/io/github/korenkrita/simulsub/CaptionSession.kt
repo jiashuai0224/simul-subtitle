@@ -848,7 +848,8 @@ class CaptionSession(private val host: SessionHost) {
                         runCatching { liveForClose?.close() }
                         replay.forEach { pl.submit(it) }
                         setStatus("⚠ Gemini 识别暂不可用，已切换本地语音识别：$message")
-                    }                })
+                    }
+                })
             }.onFailure {
                 host.logWarn("Gemini Live ASR initialization failed", it)
                 setStatus("⚠ Gemini 初始化失败：${it.message}")
