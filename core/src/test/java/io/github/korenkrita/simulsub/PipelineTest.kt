@@ -122,6 +122,36 @@ class PipelineTest {
     }
 
     @Test
+    fun aFinalRetriesOneTransientServerErrorAndKeepsTheRecoveredTranslation() {
+        val calls = AtomicInteger(0)
+        val events = Collections.synchronizedList(ArrayList<Map<String, Any?>>())
+        val out = Collections.synchronizedList(ArrayList<Caption>())
+        val done = CountDownLatch(1)
+        val mt = object : Mt {
+            override fun translate(prompt: String): MtResult {
+                return if (calls.incrementAndGet() == 1) {
+                    MtResult("", 'f', null, null, http = 500, error = "HTTP 500", engine = GoogleTranslateMt.ENGINE)
+                } else {
+                    MtResult("zh(${source(prompt)})", 'e', 1, 1, http = 200, engine = GoogleTranslateMt.ENGINE)
+                }
+            }
+            override fun cancel() {}
+        }
+        val p = Pipeline(FakeAsr(), mt, { out.add(it); if (it.isFinal) done.countDown() },
+            log = { events.add(it) }, judgeEnds = false)
+        p.start()
+        try {
+            assertTrue(p.submit(job(91, 1, true, 320)))
+            assertTrue("transient HTTP 500 was not recovered", done.await(3, TimeUnit.SECONDS))
+        } finally { p.stop(); p.awaitStopped() }
+        assertEquals(2, calls.get())
+        assertTrue(out.single().isFinal)
+        assertFalse(out.single().zh.startsWith("[翻译失败]"))
+        assertTrue(events.any { it["ev"] == "mt_transient_retry" && it["http"] == 500 })
+        assertTrue(events.any { it["ev"] == "mt_result" && it["attempt"] == 2 && it["usable"] == true })
+    }
+
+    @Test
     fun finalsAreNeverDroppedAndStayInOrder() {
         val out = Collections.synchronizedList(ArrayList<Caption>())
         val done = CountDownLatch(5)
