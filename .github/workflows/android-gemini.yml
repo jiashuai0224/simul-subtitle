@@ -70,7 +70,7 @@ jobs:
           echo "$VERIFY_OUTPUT" | grep -F "Signer #1 certificate SHA-256 digest: 9c7c091ed8c10b1ac0ec843efe5ae2b5aa405a8a3ef49e7a003a22c075769969"
           echo "$VERIFY_OUTPUT" | grep -F "Verified using v3 scheme (APK Signature Scheme v3): true"
           BADGING="$("$BUILD_TOOLS/aapt" dump badging "$OUT")"
-          echo "$BADGING" | grep -Eq "^package: name='io.github.korenkrita.simulsub' versionCode='31' versionName='1.1.1'"
+          echo "$BADGING" | grep -Eq "^package: name='io.github.korenkrita.simulsub' versionCode='32' versionName='1.1.2'"
           unzip -l "$OUT" | grep -F "assets/xposed_init"
           MANIFEST_XML="$("$BUILD_TOOLS/aapt" dump xmltree "$OUT" AndroidManifest.xml)"
           echo "$MANIFEST_XML" | grep -F "xposedmodule"
