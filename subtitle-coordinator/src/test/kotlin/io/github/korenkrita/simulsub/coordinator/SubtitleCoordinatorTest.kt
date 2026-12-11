@@ -75,4 +75,27 @@ class SubtitleCoordinatorTest {
         assertTrue(c.snapshot().committedSegments.isEmpty())
         assertEquals(SegmentStatus.DRAFT, c.snapshot().liveSegments.single().status)
     }
+
+    @Test fun activateRestoresCommittedHistoryWithTheNewSessionToken() {
+        val c = SubtitleCoordinator()
+        val previous = token(1)
+        val current = token(2)
+        val historical = SubtitleSegment(
+            id = SegmentId("segment-4"),
+            token = previous,
+            sequence = 4,
+            revision = 2,
+            sourceText = "Previously heard",
+            translatedText = "之前听到的内容",
+            status = SegmentStatus.COMMITTED,
+            firstAudioTimestampMs = 100,
+            lastAudioTimestampMs = 500,
+        )
+        c.activate(current, listOf(historical))
+        val restored = c.snapshot().committedSegments.single()
+        assertEquals("之前听到的内容", restored.translatedText)
+        assertEquals(current, restored.token)
+        assertTrue(c.snapshot().liveSegments.isEmpty())
+    }
+
 }
