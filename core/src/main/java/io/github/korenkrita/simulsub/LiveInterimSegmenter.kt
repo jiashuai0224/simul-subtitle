@@ -14,7 +14,7 @@ class LiveInterimSegmenter(
     private val maxChars: Int = 45,
     private val unstableTailChars: Int = 6,
 ) {
-    data class Cut(val text: String, val remainder: String)
+    data class Cut(val text: String, val remainder: String, val reason: String)
 
     private var previousSnapshot = ""
     private var committedPrefix = ""
@@ -35,7 +35,7 @@ class LiveInterimSegmenter(
 
         val punctuationEnd = sentenceBoundary(safe)
         if (punctuationEnd > 0 && textChars(safe.substring(0, punctuationEnd)) >= 8) {
-            return cut(current, punctuationEnd)
+            return cut(current, punctuationEnd, "sentence_boundary")
         }
 
         if (audioMs < earlyCutMs) return null
@@ -44,7 +44,7 @@ class LiveInterimSegmenter(
         val limit = if (audioMs >= maxCutMs) maxChars else targetChars
         val end = chooseBoundary(safe, limit, audioMs >= maxCutMs)
         if (end <= 0) return null
-        return cut(current, end)
+        return cut(current, end, if (audioMs >= maxCutMs) "max_wait" else "continuous_speech")
     }
 
     /** Call only after the caller has accepted the cut into the translation pipeline. */
@@ -97,11 +97,11 @@ class LiveInterimSegmenter(
         return if (force) maxEnd else if (text.length >= limit) maxEnd else 0
     }
 
-    private fun cut(current: String, end: Int): Cut {
+    private fun cut(current: String, end: Int, reason: String): Cut {
         val boundary = end.coerceIn(0, current.length)
         val head = current.substring(0, boundary).trim()
         val tail = current.substring(boundary).trimStart()
-        return if (head.isEmpty()) Cut("", current) else Cut(head, tail)
+        return if (head.isEmpty()) Cut("", current, reason) else Cut(head, tail, reason)
     }
 
     private fun commonPrefixLength(a: String, b: String): Int {
