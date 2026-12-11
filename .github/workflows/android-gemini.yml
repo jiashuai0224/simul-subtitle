@@ -1,5 +1,4 @@
 name: Android Gemini build
-# Build and test the Gemini Live ASR integration branch.
 on:
   push:
     branches:
@@ -25,8 +24,6 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      # GitHub's Ubuntu image already has Android command-line tools. Do not install
-      # the removed legacy "tools" package (setup-android@v3 still requests it).
       - name: Install Android SDK packages
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
@@ -40,8 +37,8 @@ jobs:
           ./setup.sh
       - name: Run core and Android unit tests
         run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest
-      - name: Build release APK and LSPosed companion module
-        run: ./gradlew --no-daemon :app:assembleRelease :hook:assembleDebug
+      - name: Build integrated release APK
+        run: ./gradlew --no-daemon :app:assembleRelease
       - name: Sign release APK
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 }}
@@ -53,12 +50,10 @@ jobs:
           KEYSTORE="$RUNNER_TEMP/simulsub-release.jks"
           printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-          OUT="app/build/outputs/apk/release/SimulSub-Gemini-signed.apk"
+          OUT="app/build/outputs/apk/release/SimulSub-Gemini-integrated-signed.apk"
           test -f "$APK"
           BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
           "$BUILD_TOOLS/zipalign" -f -v 4 "$APK" "$RUNNER_TEMP/aligned.apk"
-          # Keep all Android signature schemes enabled for compatibility with OEM package installers.
-          # The certificate fingerprint is pinned so rotating the Actions keystore cannot silently break upgrades.
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE" \
             --ks-key-alias simulsub \
@@ -71,18 +66,14 @@ jobs:
             --out "$OUT" "$RUNNER_TEMP/aligned.apk"
           "$BUILD_TOOLS/zipalign" -c -v 4 "$OUT"
           VERIFY_OUTPUT="$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT")"
-          printf '%s\n' "$VERIFY_OUTPUT"
+          printf '%s\\n' "$VERIFY_OUTPUT"
           echo "$VERIFY_OUTPUT" | grep -F "Signer #1 certificate SHA-256 digest: 9c7c091ed8c10b1ac0ec843efe5ae2b5aa405a8a3ef49e7a003a22c075769969"
-          # With minSdk 29, Android 9+ uses the v3 signing block; older schemes are
-          # included for compatibility but apksigner's default verification reports only
-          # schemes applicable to the APK's declared platform range.
           echo "$VERIFY_OUTPUT" | grep -F "Verified using v3 scheme (APK Signature Scheme v3): true"
           BADGING="$("$BUILD_TOOLS/aapt" dump badging "$OUT")"
-          echo "$BADGING" | grep -Eq "^package: name='io.github.korenkrita.simulsub' versionCode='30' versionName='1.1.0'"
-      - name: Upload APK
+          echo "$BADGING" | grep -Eq "^package: name='io.github.korenkrita.simulsub' versionCode='31' versionName='1.1.1'"
+          unzip -l "$OUT" | grep -F "assets/xposed_init"
+      - name: Upload integrated APK
         uses: actions/upload-artifact@v4
         with:
-          name: SimulSub-Gemini-native-Android
-          path: |
-            app/build/outputs/apk/release/SimulSub-Gemini-signed.apk
-            hook/build/outputs/apk/debug/hook-debug.apk
+          name: SimulSub-Gemini-integrated-Android
+          path: app/build/outputs/apk/release/SimulSub-Gemini-integrated-signed.apk
