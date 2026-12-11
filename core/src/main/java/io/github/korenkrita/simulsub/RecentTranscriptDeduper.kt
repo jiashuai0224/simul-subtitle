@@ -17,12 +17,13 @@ class RecentTranscriptDeduper(
         val current = text.trim()
         if (current.isEmpty()) return ""
         val normalized = normalize(current)
+        val now = clock()
+        while (recent.isNotEmpty() && now - recent.first().at > windowMs) recent.removeFirst()
         if (normalized.length < MIN_REPEAT_CHARS) {
-            remember(current, normalized, clock())
+            remember(current, normalized, now)
             return current
         }
 
-        val now = clock()
         val active = recent.filter { now - it.at in 0..windowMs }
         // A repeated full chunk, or a new cumulative snapshot that starts with a
         // sequence of recently committed sentences, is safe to de-duplicate.
