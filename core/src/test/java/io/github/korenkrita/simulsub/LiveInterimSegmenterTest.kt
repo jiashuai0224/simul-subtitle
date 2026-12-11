@@ -70,6 +70,16 @@ class LiveInterimSegmenterTest {
     }
 
     @Test
+    fun aFinalDeltaThatRepeatsOnlyTheCommittedTailDropsTheOverlap() {
+        val segmenter = LiveInterimSegmenter()
+        segmenter.commit("前面已经确认的内容全然増えてなかった")
+
+        assertEquals("然后继续说", segmenter.stripRepeatedFinal("全然増えてなかった然后继续说"))
+        // Short overlaps are retained: a short repeated word can be intentional speech.
+        assertEquals("好", segmenter.stripRepeatedFinal("好"))
+    }
+
+    @Test
     fun resetStartsANewIndependentTurn() {
         val segmenter = LiveInterimSegmenter()
         val first = "这是一个已经完整识别的句子。"
