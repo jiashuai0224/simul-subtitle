@@ -51,6 +51,8 @@ interface LiveAsr : AutoCloseable {
 /** The speech models a session runs on, released by its session thread when it ends. */
 interface SpeechModels {
     val asr: Asr
+    /** Android cloud-only sessions skip local ASR/VAD; desktop keeps its offline recognizer. */
+    val cloudAsrOnly: Boolean get() = false
     fun vadProb(frame: FloatArray): Float
     fun createLiveAsr(listener: LiveAsr.Listener): LiveAsr? = null
     fun release()
@@ -235,10 +237,10 @@ class CaptionSession(private val host: SessionHost) {
             val asr = m.asr
             val t1 = monoMs()
             if (stopping) return
-            // warm-up so the first real sentence does not pay page-in / first-run costs (nothing is sent anywhere)
-            asr.recognize(FloatArray(16_000))
+            // Android's Gemini-only path has no local recognizer to initialize or warm up.
+            if (!m.cloudAsrOnly) asr.recognize(FloatArray(16_000))
             val t2 = monoMs()
-            host.logInfo("load asr=${t1 - t0}ms warmup=${t2 - t1}ms")
+            host.logInfo("load models=${t1 - t0}ms warmup=${t2 - t1}ms cloudOnly=${m.cloudAsrOnly}")
             if (stopping) return
             setStatus("准备好了，开始播放就会出字幕")
 
@@ -553,7 +555,7 @@ class CaptionSession(private val host: SessionHost) {
         val callbackLock = Any()
         val localCache = ArrayDeque<AsrJob>()
         var cachedSamples = 0L
-        val localFallback = java.util.concurrent.atomic.AtomicBoolean(true)
+        val localFallback = java.util.concurrent.atomic.AtomicBoolean(!models.cloudAsrOnly)
         var liveSegmentId = 0L
         var nextLiveSegmentId = 0L
         var liveRevision = 0
@@ -696,7 +698,14 @@ class CaptionSession(private val host: SessionHost) {
                         setStatus(message)
                     }
                     override fun onError(message: String) {
-                        if (localFallback.compareAndSet(false, true)) {
+                        if (models.cloudAsrOnly) {
+                            synchronized(callbackLock) {
+                                if (pendingLiveFinal.isNotBlank() || liveInterim.isNotBlank())
+                                    flushLiveFinal("cloud_error")
+                            }
+                            runCatching { liveForClose?.close() }
+                            setStatus("⚠ Gemini 云端识别失败：$message")
+                        } else if (localFallback.compareAndSet(false, true)) {
                             synchronized(callbackLock) {
                                 if (pendingLiveFinal.isNotBlank() || liveInterim.isNotBlank())
                                     flushLiveFinal("cloud_error")
@@ -707,14 +716,22 @@ class CaptionSession(private val host: SessionHost) {
                         } else setStatus("⚠ 云端识别连接失败，使用本地识别：$message")
                     }
                 })
-            }.onFailure { host.logWarn("Live ASR init failed; using local ASR", it) }.getOrNull()
+            }.onFailure { host.logWarn(if (models.cloudAsrOnly) "Gemini Live init failed" else "Live ASR init failed; using local ASR", it) }.getOrNull()
             liveForClose = liveClient
+            if (models.cloudAsrOnly && liveClient == null) {
+                setStatus("⚠ Gemini 语音识别未初始化，请检查 API Key 和模型设置")
+                return null
+            }
             if (liveClient != null) localFallback.set(false)
             if (liveClient != null) runCatching { liveClient.start() }.onFailure {
-                localFallback.set(true); runCatching { liveClient.close() }
-                host.logWarn("Live ASR start failed; using local ASR", it)
+                runCatching { liveClient.close() }
+                if (models.cloudAsrOnly) setStatus("⚠ Gemini Live 启动失败：${it.message ?: "未知错误"}")
+                else {
+                    localFallback.set(true)
+                    host.logWarn("Live ASR start failed; using local ASR", it)
+                }
             }
-            val seg = Segmenter({ job ->
+            val seg = if (models.cloudAsrOnly) null else Segmenter({ job ->
                 if (liveClient == null || localFallback.get()) pl.submit(job)
                 else synchronized(callbackLock) {
                     val copy = job.copy(samples = job.samples.copyOf())
@@ -743,7 +760,7 @@ class CaptionSession(private val host: SessionHost) {
                 if (first) { first = false; setStatus("") }
                 val n = pauses.get()
                 if (n != pausesSeen) {
-                    pausesSeen = n; seg.flush()
+                    pausesSeen = n; seg?.flush()
                     log?.write(mapOf("ev" to "pause")); wasPaused = true
                 }
                 if (paused != wasPaused) { wasPaused = paused; log?.write(mapOf("ev" to if (wasPaused) "pause" else "resume")) }
@@ -759,10 +776,13 @@ class CaptionSession(private val host: SessionHost) {
                     }
                     runCatching { liveClient.sendAudio(f) }.onFailure { host.logWarn("Live ASR audio send failed", it) }
                 }
-                val prob = models.vadProb(f)
-                seg.accept(f, prob, capturedAt, estimated = !hal)
+                if (!models.cloudAsrOnly) {
+                    val prob = models.vadProb(f)
+                    seg?.accept(f, prob, capturedAt, estimated = !hal)
+                    if (prob > statMaxP) statMaxP = prob
+                }
                 var e = 0.0; for (x in f) e += x * x
-                statSq += e; statN += f.size; if (prob > statMaxP) statMaxP = prob
+                statSq += e; statN += f.size
                 if (framesRead % (16_000 * 5) < f.size) {
                     val rms = Math.sqrt(statSq / statN.coerceAtLeast(1))
                     host.logInfo("capture: frames=$framesRead rms=${"%.4f".format(rms)} vadMax=${"%.2f".format(statMaxP)} hal=$hal")
@@ -772,13 +792,13 @@ class CaptionSession(private val host: SessionHost) {
             }
             if (stopping || overloaded) return null
             if (failed) { src.endReason(); return null }
-            seg.flush()
+            seg?.flush()
             runCatching { liveClient?.finish() }
             synchronized(callbackLock) {
                 if (pendingLiveFinal.isNotBlank() || liveInterim.isNotBlank())
                     flushLiveFinal("capture_end")
             }
-            if (liveClient != null && localFallback.get()) flushLocalCache()
+            if (liveClient != null && localFallback.get() && !models.cloudAsrOnly) flushLocalCache()
             return src.endReason()
         } finally {
             runCatching { liveForClose?.finish() }
