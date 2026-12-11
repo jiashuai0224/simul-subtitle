@@ -1,6 +1,7 @@
 package io.github.korenkrita.simulsub.mediasession
 
 import io.github.korenkrita.simulsub.domain.MediaKey
+import io.github.korenkrita.simulsub.domain.PcmAudioFrame
 import io.github.korenkrita.simulsub.domain.SessionId
 import io.github.korenkrita.simulsub.domain.SessionToken
 import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveConfig
@@ -44,8 +45,10 @@ class MediaSessionController(
     private var reconnectFuture: ScheduledFuture<*>? = null
     private var reconnectAttempts = 0
     private var droppedAudioFrames = 0L
+    private var minimumAudioTimestampMs = Long.MIN_VALUE
+    private var latestAudioTimestampMs = 0L
 
-    fun start(mediaKey: MediaKey, config: GeminiLiveConfig, listener: MediaSessionListener): SessionToken {
+    fun start(\n        mediaKey: MediaKey,\n        config: GeminiLiveConfig,\n        listener: MediaSessionListener,\n        audioTimestampAtMediaSwitchMs: Long = Long.MIN_VALUE,\n    ): SessionToken {
         val previous: SessionToken?
         val token: SessionToken
         val oldEngine: LiveTranslationEngine?
@@ -79,15 +82,26 @@ class MediaSessionController(
         return token
     }
 
+    fun sendAudioFrame(frame: PcmAudioFrame): Boolean = synchronized(lock) {
+        if (activeToken == null || !frame.isGeminiReady()) return@synchronized false
+        if (frame.captureTimestampMs <= minimumAudioTimestampMs) return@synchronized false
+        latestAudioTimestampMs = maxOf(latestAudioTimestampMs, frame.captureTimestampMs)
+        sendPcmLocked(frame.pcm16kMono)
+    }
+
     fun sendPcm16kMono(pcm: ByteArray): Boolean = synchronized(lock) {
         if (activeToken == null || pcm.isEmpty()) return@synchronized false
-        val engine = activeEngine
-        if (engine == null || reconnectFuture != null) {
-            return@synchronized enqueueAudio(pcm)
-        }
-        val accepted = engine.sendPcm16kMono(pcm)
-        if (!accepted && reconnectFuture != null) enqueueAudio(pcm) else accepted
+        sendPcmLocked(pcm)
     }
+
+    private fun sendPcmLocked(pcm: ByteArray): Boolean {
+        val engine = activeEngine
+        if (engine == null || reconnectFuture != null) return enqueueAudio(pcm)
+        val accepted = engine.sendPcm16kMono(pcm)
+        return if (!accepted && reconnectFuture != null) enqueueAudio(pcm) else accepted
+    }
+
+    fun latestAudioTimestampMs(): Long = synchronized(lock) { latestAudioTimestampMs }
 
     private fun connectLocked(
         token: SessionToken,
