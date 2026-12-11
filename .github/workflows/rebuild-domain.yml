@@ -1,4 +1,4 @@
-name: Rebuild domain tests
+name: Rebuild architecture tests
 
 on:
   push:
@@ -23,4 +23,4 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Run new architecture unit tests
-        run: ./gradlew --no-daemon :domain:test :subtitle-coordinator:test
+        run: ./gradlew --no-daemon :domain:test :subtitle-coordinator:test :engine-gemini:test
