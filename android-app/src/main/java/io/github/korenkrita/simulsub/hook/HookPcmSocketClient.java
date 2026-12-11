@@ -8,6 +8,7 @@ import android.os.SystemClock;
 import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -86,6 +87,23 @@ final class HookPcmSocketClient {
             offerShorts(track, samples, 0, usable);
         } catch (Throwable ignored) {
             // Best-effort capture only.
+        }
+    }
+
+    static void offerByteBuffer(AudioTrack track, ByteBuffer source, int writtenBytes) {
+        if (!started || source == null || writtenBytes < 2) return;
+        try {
+            ByteBuffer copy = source.duplicate();
+            int end = copy.position();
+            int start = Math.max(0, end - writtenBytes);
+            int usable = (end - start) & ~1;
+            if (usable < 2) return;
+            byte[] bytes = new byte[usable];
+            copy.position(start);
+            copy.get(bytes);
+            offerBytes(track, bytes, 0, bytes.length);
+        } catch (Throwable ignored) {
+            // Never affect the playback callback.
         }
     }
 
