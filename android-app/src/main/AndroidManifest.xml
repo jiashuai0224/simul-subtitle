@@ -33,14 +33,6 @@
             </intent-filter>
         </receiver>
         <receiver
-            android:name=".HookMediaEventReceiver"
-            android:enabled="true"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="io.github.korenkrita.simulsub.action.HOOK_MEDIA_CHANGED" />
-            </intent-filter>
-        </receiver>
-        <receiver
             android:name=".HookAudioFrameReceiver"
             android:enabled="true"
             android:exported="true">
