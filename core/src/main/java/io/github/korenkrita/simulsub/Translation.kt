@@ -329,6 +329,9 @@ fun byokSystem(scene: Scene, source: Lang?, target: Target): String = buildStrin
     if (source == Lang.JA && target.lang == Lang.ZH) append("\n\n如果【当前句】只有几个字（例如「あ」「日」「えっ」这类残缺片段），" +
         "不要根据【前文】把它补全成完整句子，也不要复述【前文】的内容；但这几个字本身仍要翻译成自然的中文（例如「犬」→「狗」、" +
         "「行く」→「去」），不要直接照抄原文。")
+    if (source == null && target.lang == Lang.ZH) append("\n\n自动识别语种时，若【当前句】只是短语、半句话或语音识别产生的残缺片段，" +
+        "只翻译当前片段中能够确定的内容，不要根据【前文】补写缺失部分，不要把前文复述成当前句，也不要把片段扩写成完整情节；" +
+        "如果专有名词或关键词无法确定，保留原文，不要猜测。")
 }
 
 /**
