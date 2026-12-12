@@ -117,17 +117,30 @@ class SubtitleForegroundService : Service() {
         pairer = GeminiTranscriptPairer(SubtitleCoordinator()) {
             activeBridge.latestCaptureTimestampMs()
         }
-        overlay = SubtitleOverlayController(this).also {
-            if (Settings.canDrawOverlays(this)) runCatching { it.show() }
+        overlay = SubtitleOverlayController(this).also { controller ->
+            if (Settings.canDrawOverlays(this)) {
+                runCatching { controller.show() }
+                    .onSuccess { Log.i(TAG, "Subtitle overlay attached successfully") }
+                    .onFailure { Log.e(TAG, "Subtitle overlay attach failed", it) }
+            } else {
+                Log.e(TAG, "Overlay permission missing while starting subtitle service")
+            }
         }
         listener = createSessionListener()
-        activeBridge.startCapture()
+        runCatching { activeBridge.startCapture() }
+            .onSuccess { Log.i(TAG, "Audio capture sources started; waiting for media identity") }
+            .onFailure {
+                Log.e(TAG, "Unable to start audio capture sources", it)
+                throw it
+            }
         monitor = MediaSessionIdentityMonitor(this) { mediaKey ->
+            Log.i(TAG, "Media identity changed: " + (mediaKey?.value ?: "none") + "; hookActive=" + hookMediaActive)
             if (!hookMediaActive) {
                 if (mediaKey == null) {
                     activeBridge.stopMedia(listener)
                 } else {
                     compositeSource?.selectSource(AudioSourceKind.ANDROID_PLAYBACK)
+                    Log.i(TAG, "Starting Android playback translation session: " + mediaKey.value)
                     activeBridge.beginMedia(mediaKey, GeminiLiveConfig(key), listener!!)
                 }
             }
@@ -163,6 +176,7 @@ class SubtitleForegroundService : Service() {
             // TikTok process now supplies normalized PCM through the authenticated local socket.
             compositeSource?.selectSource(AudioSourceKind.LSPOSED_HOOK)
             val key = MediaKey("hook:$packageName:${roomId.ifBlank { "live" }}")
+            Log.i(TAG, "TikTok LIVE event active room=" + roomId + "; selecting LSPosed PCM source")
             // Close the previous transport epoch before accepting the new room's PCM. This also
             // forces the TikTok sender to reconnect and discard any queued frames from the old room.
             if (activeBridge.activeSession()?.mediaKey != key) {
@@ -170,6 +184,7 @@ class SubtitleForegroundService : Service() {
                 activeBridge.beginMedia(key, GeminiLiveConfig(apiKey ?: return), activeListener)
             }
         } else {
+            Log.i(TAG, "TikTok LIVE event inactive; stopping hook media session")
             hookMediaActive = false
             activeBridge.stopMedia(activeListener)
             monitor?.refresh(force = true)
