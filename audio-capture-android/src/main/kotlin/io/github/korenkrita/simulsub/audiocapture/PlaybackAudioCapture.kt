@@ -6,6 +6,7 @@ import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.AudioTimestamp
+import android.util.Log
 import android.media.projection.MediaProjection
 import io.github.korenkrita.simulsub.domain.PcmAudioFrame
 import java.util.concurrent.atomic.AtomicBoolean
@@ -55,6 +56,7 @@ class PlaybackAudioCapture(
             }
             recorder = audioRecord
             audioRecord.startRecording()
+            Log.i(TAG, "Playback AudioRecord started state=${audioRecord.state} recordingState=${audioRecord.recordingState} sampleRate=$SAMPLE_RATE minBuffer=$minBuffer configuredBuffer=${maxOf(minBuffer, FRAME_BYTES * 4)}")
             check(audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 "Playback AudioRecord did not enter recording state"
             }
@@ -76,6 +78,7 @@ class PlaybackAudioCapture(
 
     override fun setAcceptingAudio(active: Boolean) {
         accepting.set(active)
+        Log.i(TAG, "Playback capture forwarding gate=$active running=${running.get()} recordingState=${recorder?.recordingState}")
     }
 
     override fun latestCaptureTimestampMs(): Long = latestTimestampMs
@@ -84,6 +87,7 @@ class PlaybackAudioCapture(
         val buffer = ByteArray(FRAME_BYTES)
         val timestamp = AudioTimestamp()
         var framesRead = 0L
+        var readCount = 0L
         try {
             while (running.get()) {
                 val count = audioRecord.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
@@ -93,6 +97,18 @@ class PlaybackAudioCapture(
                 val alignedCount = count - (count % BYTES_PER_SAMPLE)
                 if (alignedCount == 0) continue
                 framesRead += alignedCount / BYTES_PER_SAMPLE
+                readCount += 1
+                var sumSquares = 0L
+                var peak = 0
+                var sampleIndex = 0
+                while (sampleIndex + 1 < alignedCount) {
+                    val sample = ((buffer[sampleIndex + 1].toInt() shl 8) or (buffer[sampleIndex].toInt() and 0xff)).toShort().toInt()
+                    val magnitude = kotlin.math.abs(sample)
+                    if (magnitude > peak) peak = magnitude
+                    sumSquares += sample.toLong() * sample.toLong()
+                    sampleIndex += 2
+                }
+                val rms = if (alignedCount > 0) kotlin.math.sqrt(sumSquares.toDouble() / (alignedCount / 2)).toInt() else 0
                 val capturedAtMs = (if (
                     audioRecord.getTimestamp(timestamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
                 ) {
@@ -102,6 +118,9 @@ class PlaybackAudioCapture(
                     System.nanoTime() / NANOS_PER_MILLI
                 }).coerceAtLeast(0L)
                 latestTimestampMs = capturedAtMs
+                if (readCount == 1L || readCount % 100L == 0L) {
+                    Log.i(TAG, "Playback capture readCount=$readCount bytes=$alignedCount rms=$rms peak=$peak accepting=${accepting.get()} timestampMs=$capturedAtMs")
+                }
                 if (accepting.get()) {
                     runCatching {
                         listener?.onFrame(
@@ -116,6 +135,7 @@ class PlaybackAudioCapture(
                 }
             }
         } catch (t: Throwable) {
+            Log.e(TAG, "Playback capture loop terminated running=${running.get()} accepting=${accepting.get()} reads=$readCount", t)
             if (running.get()) {
                 runCatching { listener?.onCaptureError(t.message ?: "Playback audio capture failed", t) }
             }
@@ -149,6 +169,7 @@ class PlaybackAudioCapture(
     override fun close() = stop()
 
     companion object {
+        private const val TAG = "SimulSubPlayback"
         const val SAMPLE_RATE = 16_000
         private const val BYTES_PER_SAMPLE = 2
         private const val FRAME_BYTES = 3_200
