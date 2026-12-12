@@ -39,6 +39,31 @@ jobs:
           :audio-capture-android:testDebugUnitTest
           :android-app:compileDebugKotlin
           :android-app:assembleDebug
+
+      - name: Prepare stable release signing key
+        if: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 != '' && secrets.SIMULSUB_KEYSTORE_PASSWORD != '' && secrets.SIMULSUB_KEY_ALIAS != '' && secrets.SIMULSUB_KEY_PASSWORD != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SIMULSUB_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIMULSUB_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIMULSUB_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/simulsub-release.jks"
+          echo "SIMULSUB_KEYSTORE_PATH=$RUNNER_TEMP/simulsub-release.jks" >> "$GITHUB_ENV"
+          echo "SIMULSUB_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "SIMULSUB_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "SIMULSUB_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+      - name: Build signed release APK
+        if: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 != '' && secrets.SIMULSUB_KEYSTORE_PASSWORD != '' && secrets.SIMULSUB_KEY_ALIAS != '' && secrets.SIMULSUB_KEY_PASSWORD != '' }}
+        run: ./gradlew --no-daemon --max-workers=2 :android-app:assembleRelease
+      - name: Upload signed release APK
+        if: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 != '' && secrets.SIMULSUB_KEYSTORE_PASSWORD != '' && secrets.SIMULSUB_KEY_ALIAS != '' && secrets.SIMULSUB_KEY_PASSWORD != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulsub-gemini4-release-v2.0.1-36
+          path: android-app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
