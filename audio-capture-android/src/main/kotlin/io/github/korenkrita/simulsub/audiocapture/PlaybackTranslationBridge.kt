@@ -1,5 +1,7 @@
 package io.github.korenkrita.simulsub.audiocapture
 
+import android.util.Log
+import java.util.concurrent.atomic.AtomicLong
 import io.github.korenkrita.simulsub.domain.MediaKey
 import io.github.korenkrita.simulsub.domain.PcmAudioFrame
 import io.github.korenkrita.simulsub.domain.SessionToken
@@ -18,6 +20,7 @@ class PlaybackTranslationBridge(
     private val onCaptureError: (String, Throwable?) -> Unit,
 ) : PlaybackCaptureListener, AutoCloseable {
     private val sessions = MediaSessionController(engineFactory)
+    private val receivedFrames = AtomicLong(0L)
 
     fun startCapture() = audioSource.start(this)
 
@@ -42,6 +45,9 @@ class PlaybackTranslationBridge(
     }
 
     override fun onFrame(frame: PcmAudioFrame) {
+        val count = receivedFrames.incrementAndGet()
+        if (count == 1L) Log.i(TAG, "First PCM frame reached translation bridge")
+        else if (count % 500L == 0L) Log.d(TAG, "PCM frames delivered to bridge=$count")
         sessions.sendAudioFrame(frame)
     }
 
@@ -57,5 +63,8 @@ class PlaybackTranslationBridge(
         audioSource.setAcceptingAudio(false)
         audioSource.close()
         sessions.close()
+    }
+    companion object {
+        private const val TAG = "SimulSubAudioBridge"
     }
 }
