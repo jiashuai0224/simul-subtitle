@@ -438,5 +438,6 @@ class SubtitleForegroundService : Service() {
         private const val PREF_LAST_MEDIA_KEY = "last_media_key"
         private const val PREF_HOOK_ACTIVE = "hookLiveActive"
         private const val PREF_HOOK_ROOM_ID = "hookRoomId"
+        private const val PREF_HOOK_EVENT_TIME = "hookLiveEventAt"
     }
 }
