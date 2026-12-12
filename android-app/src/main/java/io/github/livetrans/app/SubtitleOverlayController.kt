@@ -1,4 +1,4 @@
-package io.github.korenkrita.simulsub
+package io.github.livetrans.app
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -51,7 +51,7 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
             textSize = 16f
             setLineSpacing(dp(3).toFloat(), 1f)
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            this.text = "SimulSub 已就绪，等待媒体音频…"
+            this.text = "LiveTrans 已就绪，等待媒体音频…"
         }
         val scroller = object : ScrollView(appContext) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -178,7 +178,7 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
         }
         current.post {
             current.text = lines.joinToString("\n").trimEnd()
-                .ifBlank { "SimulSub 已就绪，等待媒体音频…" }
+                .ifBlank { "LiveTrans 已就绪，等待媒体音频…" }
             if (shouldFollow) scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
         }
     }
@@ -225,7 +225,7 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
         (value * appContext.resources.displayMetrics.density).toInt()
 
     companion object {
-        private const val TAG = "SimulSubOverlay"
+        private const val TAG = "LiveTransOverlay"
         private const val MAX_HISTORY_SEGMENTS = 200
         private const val REVEAL_DURATION_MS = 1_800L
     }

@@ -80,23 +80,23 @@ Download the latest package for your platform from the [Releases](../../releases
 ### macOS
 
 - **Requirements**: Apple Silicon (M1 or later), macOS 14.2 or later.
-- **Install**: Download `SimulSub-<version>-mac-arm64.dmg` from [Releases](../../releases), open it, and drag **同传字幕** into **Applications**.
+- **Install**: Download `LiveTrans-<version>-mac-arm64.dmg` from [Releases](../../releases), open it, and drag **同传字幕** into **Applications**.
 - **First launch (unnotarized app)**: Because the DMG is not notarized by Apple, macOS will warn that the developer cannot be verified on first launch. **Right-click 同传字幕 in Applications and choose Open**, or click **Open Anyway** in *System Settings → Privacy &amp; Security*.
 - **System audio permission**: On the first subtitle session, grant permission in the macOS prompt (*System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording*).
 - **Background &amp; data**:
   - Closing the main window keeps subtitles running; use the menu bar icon to start, stop, or reopen the window.
-  - Preferences and optional session logs are stored in `~/Library/Application Support/SimulSub/`, and API keys are stored in the macOS Keychain.
+  - Preferences and optional session logs are stored in `~/Library/Application Support/LiveTrans/`, and API keys are stored in the macOS Keychain.
 
 ### Windows
 
 - **Requirements**: Windows 10 / 11, 64-bit (`x64`).
-- **Run**: Download `SimulSub-<version>-windows-x64.zip` from [Releases](../../releases), extract the folder anywhere, and run `SimulSub.exe` (portable, no installer needed).
+- **Run**: Download `LiveTrans-<version>-windows-x64.zip` from [Releases](../../releases), extract the folder anywhere, and run `LiveTrans.exe` (portable, no installer needed).
 - **First launch (unsigned binary)**: If Windows SmartScreen displays *"Windows protected your PC"*, click **More info** → **Run anyway**.
 - **Background &amp; data**:
   - Captures audio from the default playback device via WASAPI loopback and automatically follows device switches (e.g., plugging in headphones).
   - Closing the main window keeps subtitles running in the system tray; right-click the tray icon and choose **Quit** (退出) to exit completely.
   - Network requests follow the system proxy and fall back to direct connections when a proxy cannot reach the target host.
-  - Preferences and optional logs live in `%APPDATA%\SimulSub\`. API keys are encrypted with Windows DPAPI (bound to your Windows user account) in `keys.json`.
+  - Preferences and optional logs live in `%APPDATA%\LiveTrans\`. API keys are encrypted with Windows DPAPI (bound to your Windows user account) in `keys.json`.
 
 ## FAQ
 

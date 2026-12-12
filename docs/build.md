@@ -23,8 +23,8 @@
 ### 拉取依赖与构建
 
 ```bash
-git clone https://github.com/KorenKrita/simul-subtitle
-cd simul-subtitle
+git clone https://github.com/KorenKrita/livetrans
+cd livetrans
 
 # 下载 sherpa-onnx AAR 到 app/libs，下载离线识别模型到 models/ 并复制进 app/src/main/assets/models
 ./setup.sh
@@ -98,12 +98,12 @@ export JAVA_HOME=$(mise where java@zulu-17.68.203.0)
 tools/mac-app/build.sh
 ```
 
-构建产物为 `desktop/build/compose/binaries/main/dmg/SimulSub-<versionName>-mac-arm64.dmg`（脚本结束时会打印 SHA-256）。`build.sh` 独立完成所有原生依赖组装，不依赖 `tools/mac-e2e`：
+构建产物为 `desktop/build/compose/binaries/main/dmg/LiveTrans-<versionName>-mac-arm64.dmg`（脚本结束时会打印 SHA-256）。`build.sh` 独立完成所有原生依赖组装，不依赖 `tools/mac-e2e`：
 
 - 自动准备 `sherpa-onnx` 1.13.8 的 JVM JAR 与 `osx-aarch64` 原生库。
 - 打包经 `./setup.sh` 校验的 `models/asr` 与 `models/vad`。
 - 编译 `arm64` 架构的 `sysaudio`。
-- 执行 `:desktop:createDistributable` 生成带裁剪版 JRE（含 `java.net.http`、`jdk.crypto.ec`、`java.naming` 等模块）的 `.app`，将原生库、模型与 `sysaudio` 放入 `SimulSub.app/Contents/app/resources/`（即 `compose.application.resources.dir`）。
+- 执行 `:desktop:createDistributable` 生成带裁剪版 JRE（含 `java.net.http`、`jdk.crypto.ec`、`java.naming` 等模块）的 `.app`，将原生库、模型与 `sysaudio` 放入 `LiveTrans.app/Contents/app/resources/`（即 `compose.application.resources.dir`）。
 - 版本号与 Android 端共用 `versionName`。因 `jpackage` 要求主版本号大于 0，Bundle 的 `CFBundleVersion` 设为 `1.<versionCode>`（仅用于内部排序），随后将 `CFBundleShortVersionString` 写回 `versionName` 并重新执行 ad-hoc 签名。
 - `Info.plist` 内置 `NSAudioCaptureUsageDescription`，首次启动字幕时触发系统录音授权弹窗。
 
@@ -113,7 +113,7 @@ tools/mac-app/build.sh
 
 ### 2. Windows 版（x64，免安装 ZIP）
 
-Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub Actions 的 Windows runner 构建：推送 `windows` 分支或在 Actions 页面手动触发 `.github/workflows/windows.yml`，即可执行 `tools/win-app/build.sh`，生成 `SimulSub-<versionName>-windows-x64.zip`（Actions Artifact 为解压状态的 `SimulSub/` 目录）。
+Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub Actions 的 Windows runner 构建：推送 `windows` 分支或在 Actions 页面手动触发 `.github/workflows/windows.yml`，即可执行 `tools/win-app/build.sh`，生成 `LiveTrans-<versionName>-windows-x64.zip`（Actions Artifact 为解压状态的 `LiveTrans/` 目录）。
 
 #### `tools/win-app/build.sh` 构建细节
 
@@ -122,13 +122,13 @@ Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub A
 - 集成 `sherpa-onnx` 1.13.8 的 JVM JAR 与 `win-x64` 原生库（`sherpa-onnx-jni.dll`、`onnxruntime.dll`）。
 - 使用 `sha256sum` 校验并复制 `models/asr` 与 `models/vad`。
 - 编译 `tools/win-capture/sysaudio.cpp`：通过 WASAPI Loopback 录制默认播放设备，重采样为 16 kHz 单声道 `float32` 写入标准输出（与 macOS `sysaudio` 协议一致）；静音期间持续输出零采样以保持实时时钟，默认播放设备切换时自动跟随，每 5 秒向 `stderr` 输出一行设备名与音量统计（写入会话日志的 `sysaudio` 事件）。采用静态 C 运行库（`/MT`）编译，用户无需额外安装 VC++ Redistributable。
-- 执行 `:desktop:createDistributable` 生成 `SimulSub/SimulSub.exe` 及裁剪版 JRE（额外包含 `jdk.crypto.mscapi`），再用系统自带 `tar.exe` 打包为 `.zip`（统一使用 `/` 路径分隔符；因 `jpackage` 在 Windows 下按系统代码页解析参数，包描述使用英文）。
+- 执行 `:desktop:createDistributable` 生成 `LiveTrans/LiveTrans.exe` 及裁剪版 JRE（额外包含 `jdk.crypto.mscapi`），再用系统自带 `tar.exe` 打包为 `.zip`（统一使用 `/` 路径分隔符；因 `jpackage` 在 Windows 下按系统代码页解析参数，包描述使用英文）。
 
 #### Windows 与 macOS 的平台差异（`isWindows` 分支）
 
 - **软件渲染（`SOFTWARE`）**：Windows 默认使用 Skiko 的 `SOFTWARE` 渲染后端——实测 Direct3D 渲染透明置顶字幕窗会出现拖动后工具栏被裁剪、放大后字幕消失、关闭窗口时主进程卡死等问题，而 OpenGL 会导致工具栏底部发黑（仍可通过环境变量 `SKIKO_RENDER_API` 手动覆盖）。
 - **系统根证书库**：信任 Windows 系统证书库（`Windows-ROOT`），与桌面浏览器行为一致。
-- **数据与密钥存储**：配置保存在 `%APPDATA%\SimulSub\`；API Key 通过 Windows DPAPI（`jna-platform` 的 `Crypt32Util`）加密后存入 `keys.json`。
+- **数据与密钥存储**：配置保存在 `%APPDATA%\LiveTrans\`；API Key 通过 Windows DPAPI（`jna-platform` 的 `Crypt32Util`）加密后存入 `keys.json`。
 - **托盘图标配色**：根据注册表 `SystemUsesLightTheme` 自动切换黑/白托盘图标。
 - **双端共用的代理回退策略**：默认启用系统代理（`java.net.useSystemProxies`），并在代理路由末尾追加一条直连路由；OkHttp 仅在请求尚未发出（TCP 连接或 TLS 握手失败）时自动回退直连，单次流式请求体发出后不会重发。
 
@@ -151,9 +151,9 @@ Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub A
 
 按以下顺序请求版本清单，以第一个合法响应为准（APK 下载同样使用清单内的具体版本地址，并按相同代理顺序回退）：
 
-1. `https://github.com/KorenKrita/simul-subtitle/releases/latest/download/update.json`
-2. `https://gh-proxy.com/https://github.com/KorenKrita/simul-subtitle/releases/latest/download/update.json`
-3. `https://gh.llkk.cc/https://github.com/KorenKrita/simul-subtitle/releases/latest/download/update.json`
+1. `https://github.com/KorenKrita/livetrans/releases/latest/download/update.json`
+2. `https://gh-proxy.com/https://github.com/KorenKrita/livetrans/releases/latest/download/update.json`
+3. `https://gh.llkk.cc/https://github.com/KorenKrita/livetrans/releases/latest/download/update.json`
 
 - **超时与体积限制**：连接超时 6 秒；读取停滞超时：清单 8 秒 / APK 10 秒；单次总超时：清单 15 秒 / APK 3 分钟；体积上限：清单 128 KiB / APK 200 MB。不携带认证头，拒绝 HTTPS 降级为 HTTP。
 
@@ -164,7 +164,7 @@ Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub A
   "versionCode": 4,
   "versionName": "0.4",
   "notes": "## 这次更新\n\n- 新版本可以在 App 里下载安装。",
-  "apkUrl": "https://github.com/KorenKrita/simul-subtitle/releases/download/v0.4/simul-subtitle-v0.4.apk",
+  "apkUrl": "https://github.com/KorenKrita/livetrans/releases/download/v0.4/livetrans-v0.4.apk",
   "size": 12345678,
   "sha256": "替换为实际 APK 的 64 位小写 SHA-256"
 }
@@ -200,17 +200,17 @@ Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub A
    ```bash
    export VERSION=0.4 CODE=4
    mkdir -p build/release
-   cp app/build/outputs/apk/release/app-release.apk "build/release/simul-subtitle-v$VERSION.apk"
+   cp app/build/outputs/apk/release/app-release.apk "build/release/livetrans-v$VERSION.apk"
    # 先在 build/release/notes.md 写好本次中文更新内容，再运行：
    uv run python - <<'PY'
    import hashlib, json, os
    from pathlib import Path
    version, code = os.environ["VERSION"], int(os.environ["CODE"])
    folder = Path("build/release")
-   apk = folder / f"simul-subtitle-v{version}.apk"
+   apk = folder / f"livetrans-v{version}.apk"
    manifest = dict(versionCode=code, versionName=version,
        notes=(folder / "notes.md").read_text(),
-       apkUrl=f"https://github.com/KorenKrita/simul-subtitle/releases/download/v{version}/{apk.name}",
+       apkUrl=f"https://github.com/KorenKrita/livetrans/releases/download/v{version}/{apk.name}",
        size=apk.stat().st_size, sha256=hashlib.sha256(apk.read_bytes()).hexdigest())
    (folder / "update.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
    PY
@@ -220,14 +220,14 @@ Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub A
 
    ```bash
    tools/mac-app/build.sh
-   cp "desktop/build/compose/binaries/main/dmg/SimulSub-$VERSION-mac-arm64.dmg" build/release/
+   cp "desktop/build/compose/binaries/main/dmg/LiveTrans-$VERSION-mac-arm64.dmg" build/release/
 
    # Windows：将版本号提交推送到 main 后，触发远端工作流并下载产物
-   gh workflow run windows.yml --repo KorenKrita/simul-subtitle --ref main
-   gh run watch "$(gh run list --repo KorenKrita/simul-subtitle --workflow windows.yml --limit 1 --json databaseId -q '.[0].databaseId')" --repo KorenKrita/simul-subtitle --exit-status
-   gh run download "$(gh run list --repo KorenKrita/simul-subtitle --workflow windows.yml --limit 1 --json databaseId -q '.[0].databaseId')" \
-     --repo KorenKrita/simul-subtitle -n SimulSub-windows-x64 --dir build/release/win
-   (cd build/release/win && zip -qr "../SimulSub-$VERSION-windows-x64.zip" SimulSub)
+   gh workflow run windows.yml --repo KorenKrita/livetrans --ref main
+   gh run watch "$(gh run list --repo KorenKrita/livetrans --workflow windows.yml --limit 1 --json databaseId -q '.[0].databaseId')" --repo KorenKrita/livetrans --exit-status
+   gh run download "$(gh run list --repo KorenKrita/livetrans --workflow windows.yml --limit 1 --json databaseId -q '.[0].databaseId')" \
+     --repo KorenKrita/livetrans -n LiveTrans-windows-x64 --dir build/release/win
+   (cd build/release/win && zip -qr "../LiveTrans-$VERSION-windows-x64.zip" LiveTrans)
    ```
 
 3. **一次性发布 GitHub Release（四份附件齐全）**
@@ -235,10 +235,10 @@ Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub A
 
    ```bash
    git push origin main
-   gh release create "v$VERSION" --repo KorenKrita/simul-subtitle --target "$(git rev-parse HEAD)" --latest \
+   gh release create "v$VERSION" --repo KorenKrita/livetrans --target "$(git rev-parse HEAD)" --latest \
      --title "同传字幕 v$VERSION" --notes-file build/release/notes.md \
-     "build/release/simul-subtitle-v$VERSION.apk" build/release/update.json "build/release/SimulSub-$VERSION-mac-arm64.dmg" \
-     "build/release/SimulSub-$VERSION-windows-x64.zip"
+     "build/release/livetrans-v$VERSION.apk" build/release/update.json "build/release/LiveTrans-$VERSION-mac-arm64.dmg" \
+     "build/release/LiveTrans-$VERSION-windows-x64.zip"
    ```
 
 4. **线上回读校验**
@@ -246,13 +246,13 @@ Windows 版仅构建 64 位（`x64`）绿色免安装压缩包。通过 GitHub A
 
    ```bash
    mkdir -p "build/release/readback-v$VERSION"
-   gh release download "v$VERSION" --repo KorenKrita/simul-subtitle \
-     --pattern "simul-subtitle-v$VERSION.apk" --dir "build/release/readback-v$VERSION"
-   shasum -a 256 "build/release/simul-subtitle-v$VERSION.apk" \
-     "build/release/readback-v$VERSION/simul-subtitle-v$VERSION.apk"
+   gh release download "v$VERSION" --repo KorenKrita/livetrans \
+     --pattern "livetrans-v$VERSION.apk" --dir "build/release/readback-v$VERSION"
+   shasum -a 256 "build/release/livetrans-v$VERSION.apk" \
+     "build/release/readback-v$VERSION/livetrans-v$VERSION.apk"
    for prefix in '' 'https://gh-proxy.com/' 'https://gh.llkk.cc/'; do
      curl -fL --connect-timeout 6 --max-time 30 -H 'Cache-Control: no-cache' \
-       "${prefix}https://github.com/KorenKrita/simul-subtitle/releases/latest/download/update.json"
+       "${prefix}https://github.com/KorenKrita/livetrans/releases/latest/download/update.json"
    done
    ```
 

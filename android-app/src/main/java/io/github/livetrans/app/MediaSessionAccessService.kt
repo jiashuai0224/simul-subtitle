@@ -1,4 +1,4 @@
-package io.github.korenkrita.simulsub
+package io.github.livetrans.app
 
 import android.service.notification.NotificationListenerService
 

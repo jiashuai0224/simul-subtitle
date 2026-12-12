@@ -7,10 +7,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:allowBackup="false"
-        android:label="SimulSub"
+        android:label="LiveTrans"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposeddescription" android:value="TikTok LIVE lifecycle integration for SimulSub" />
+        <meta-data android:name="xposeddescription" android:value="TikTok LIVE lifecycle integration for LiveTrans" />
         <meta-data android:name="xposedminversion" android:value="93" />
         <activity
             android:name=".MainActivity"
@@ -29,12 +29,12 @@
             android:enabled="true"
             android:exported="true">
             <intent-filter>
-                <action android:name="io.github.korenkrita.simulsub.action.TIKTOK_ROOM_EVENT" />
+                <action android:name="io.github.livetrans.app.action.TIKTOK_ROOM_EVENT" />
             </intent-filter>
         </receiver>
         <service
             android:name=".MediaSessionAccessService"
-            android:label="SimulSub media session access"
+            android:label="LiveTrans media session access"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:exported="true">
             <intent-filter>

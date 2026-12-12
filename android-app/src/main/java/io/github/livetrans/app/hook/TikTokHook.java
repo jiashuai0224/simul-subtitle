@@ -1,4 +1,4 @@
-package io.github.korenkrita.simulsub.hook;
+package io.github.livetrans.app.hook;
 
 import android.app.Activity;
 import android.app.Instrumentation;
@@ -14,12 +14,12 @@ import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
-/** TikTok LIVE lifecycle detector bundled into the SimulSub application APK. */
+/** TikTok LIVE lifecycle detector bundled into the LiveTrans application APK. */
 public final class TikTokHook implements IXposedHookLoadPackage {
-    private static final String TAG = "[SimulSubHook] ";
+    private static final String TAG = "[LiveTransHook] ";
     private static final String TIKTOK = "com.zhiliaoapp.musically";
-    private static final String ACTION = "io.github.korenkrita.simulsub.action.TIKTOK_ROOM_EVENT";
-    private static final String APP = "io.github.korenkrita.simulsub";
+    private static final String ACTION = "io.github.livetrans.app.action.TIKTOK_ROOM_EVENT";
+    private static final String APP = "io.github.livetrans.app";
     private static final String LIVE_ACTIVITY = "com.ss.android.ugc.aweme.live.LivePlayActivity";
     private static final String LIVE_FRAGMENT = "com.bytedance.android.livesdk.chatroom.ui.LivePlayFragment";
     private static final String ROOM_FRAGMENT = "com.bytedance.android.livesdk.LiveRoomFragment";

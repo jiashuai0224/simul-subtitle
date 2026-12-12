@@ -1,4 +1,4 @@
-package io.github.korenkrita.simulsub
+package io.github.livetrans.app
 
 import android.content.BroadcastReceiver
 import android.os.Build

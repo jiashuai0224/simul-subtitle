@@ -1,4 +1,4 @@
-package io.github.korenkrita.simulsub
+package io.github.livetrans.app
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -45,7 +45,7 @@ class TikTokRoomEventReceiver : BroadcastReceiver() {
             .putLong(PREF_HOOK_EVENT_TIME, now)
             .apply()
 
-        // Persist state even if SimulSub is not running. The service reads it when started later.
+        // Persist state even if LiveTrans is not running. The service reads it when started later.
         Log.i(TAG, "Accepted TikTok lifecycle event type=$type owner=$owner method=$method room=$roomId")
         if (!SubtitleForegroundService.running) {
             Log.i(TAG, "Persisted TikTok lifecycle state; service is not running")
@@ -60,8 +60,8 @@ class TikTokRoomEventReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        private const val TAG = "SimulSubRoomEvent"
-        private const val ACTION = "io.github.korenkrita.simulsub.action.TIKTOK_ROOM_EVENT"
+        private const val TAG = "LiveTransRoomEvent"
+        private const val ACTION = "io.github.livetrans.app.action.TIKTOK_ROOM_EVENT"
         const val EXTRA_PACKAGE_NAME = "hook_package_name"
         const val EXTRA_ROOM_ID = "hook_room_id"
         const val EXTRA_ACTIVE = "hook_media_active"

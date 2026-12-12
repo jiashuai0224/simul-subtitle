@@ -1,4 +1,4 @@
-package io.github.korenkrita.simulsub
+package io.github.livetrans.app
 
 import android.content.ComponentName
 import android.content.Context
@@ -9,7 +9,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
-import io.github.korenkrita.simulsub.domain.MediaKey
+import io.github.livetrans.app.domain.MediaKey
 
 /**
  * Resolves ordinary video/audio playback to media identities and observes metadata changes inside

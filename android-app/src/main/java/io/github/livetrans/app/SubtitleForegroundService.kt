@@ -1,4 +1,4 @@
-package io.github.korenkrita.simulsub
+package io.github.livetrans.app
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -367,7 +367,7 @@ class SubtitleForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= 26) {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "SimulSub 实时翻译", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "LiveTrans 实时翻译", NotificationManager.IMPORTANCE_LOW)
             )
         }
     }
@@ -381,7 +381,7 @@ class SubtitleForegroundService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("SimulSub 正在运行")
+            .setContentTitle("LiveTrans 正在运行")
             .setContentText("等待活动媒体会话并翻译音频")
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -423,15 +423,15 @@ class SubtitleForegroundService : Service() {
         @Volatile var running: Boolean = false
             private set
 
-        const val ACTION_START = "io.github.korenkrita.simulsub.action.START"
-        const val ACTION_STOP = "io.github.korenkrita.simulsub.action.STOP"
-        const val ACTION_HOOK_MEDIA_CHANGED = "io.github.korenkrita.simulsub.action.HOOK_MEDIA_CHANGED_INTERNAL"
+        const val ACTION_START = "io.github.livetrans.app.action.START"
+        const val ACTION_STOP = "io.github.livetrans.app.action.STOP"
+        const val ACTION_HOOK_MEDIA_CHANGED = "io.github.livetrans.app.action.HOOK_MEDIA_CHANGED_INTERNAL"
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_PROJECTION_DATA = "projection_data"
         const val EXTRA_API_KEY = "gemini_api_key"
-        private const val TAG = "SimulSub"
+        private const val TAG = "LiveTrans"
         private const val TIKTOK_PACKAGE = "com.zhiliaoapp.musically"
-        private const val CHANNEL_ID = "simulsub_translation"
+        private const val CHANNEL_ID = "livetrans_translation"
         private const val NOTIFICATION_ID = 4107
         private const val AUTO_HOOK_IDLE_GAP_MS = 7_000L
         private const val HOOK_EVENT_MAX_AGE_MS = 15_000L

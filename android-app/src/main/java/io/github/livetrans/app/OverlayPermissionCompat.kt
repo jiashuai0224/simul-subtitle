@@ -1,4 +1,4 @@
-package io.github.korenkrita.simulsub
+package io.github.livetrans.app
 
 import android.content.Context
 import android.provider.Settings
@@ -12,7 +12,7 @@ import android.util.Log
  * Some MIUI builds report Settings.canDrawOverlays inconsistently while AppOps already grants it.
  */
 object OverlayPermissionCompat {
-    private const val TAG = "SimulSubOverlay"
+    private const val TAG = "LiveTransOverlay"
 
     fun hasPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {

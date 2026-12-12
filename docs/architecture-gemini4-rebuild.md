@@ -1,4 +1,4 @@
-# SimulSub — Gemini 4 Native Translation Architecture
+# LiveTrans — Gemini 4 Native Translation Architecture
 
 > Status: architecture baseline for the rebuild. This document supersedes the legacy ASR → text-MT pipeline design.
 

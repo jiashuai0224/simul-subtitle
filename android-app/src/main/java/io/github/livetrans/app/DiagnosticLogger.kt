@@ -1,4 +1,4 @@
-package io.github.korenkrita.simulsub
+package io.github.livetrans.app
 
 import android.content.ContentValues
 import android.content.Context
@@ -12,7 +12,7 @@ import java.util.Locale
 
 /** App-owned diagnostics; no READ_LOGS, ADB, or speech recognition is required. */
 object DiagnosticLogger {
-    private const val FILE_NAME = "simulsub-diagnostic.log"
+    private const val FILE_NAME = "livetrans-diagnostic.log"
     private const val MAX_BYTES = 2L * 1024L * 1024L
     private val lock = Any()
     private val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
@@ -46,7 +46,7 @@ object DiagnosticLogger {
     fun exportToDownloads(context: Context): String {
         val source = File(File(context.filesDir, "diagnostics"), FILE_NAME)
         if (!source.exists()) info(context, "Diagnostics", "Export requested before any service run")
-        val outputName = "SimulSub-diagnostic-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
+        val outputName = "LiveTrans-diagnostic-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, outputName)
             put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")

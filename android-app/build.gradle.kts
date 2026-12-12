@@ -3,23 +3,23 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
-    namespace = "io.github.korenkrita.simulsub"
+    namespace = "io.github.livetrans.app"
     compileSdk = 35
     defaultConfig {
-        applicationId = "io.github.korenkrita.simulsub"
+        applicationId = "io.github.livetrans.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 38
-        versionName = "2.0.3"
+        versionCode = 39
+        versionName = "2.1.0"
     }
     signingConfigs {
         create("release") {
-            val storePath = System.getenv("SIMULSUB_KEYSTORE_PATH")
+            val storePath = System.getenv("LIVETRANS_KEYSTORE_PATH")
             if (!storePath.isNullOrBlank()) {
                 storeFile = file(storePath)
-                storePassword = System.getenv("SIMULSUB_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("SIMULSUB_KEY_ALIAS")
-                keyPassword = System.getenv("SIMULSUB_KEY_PASSWORD")
+                storePassword = System.getenv("LIVETRANS_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("LIVETRANS_KEY_ALIAS")
+                keyPassword = System.getenv("LIVETRANS_KEY_PASSWORD")
             }
         }
     }

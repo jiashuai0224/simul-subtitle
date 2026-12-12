@@ -1,4 +1,4 @@
-package io.github.korenkrita.simulsub
+package io.github.livetrans.app
 
 import android.Manifest
 import android.content.Intent
@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
         root.addView(TextView(this).apply {
-            text = "SimulSub"
+            text = "LiveTrans"
             textSize = 28f
         }, matchWidth())
         root.addView(TextView(this).apply {
@@ -216,7 +216,7 @@ class MainActivity : ComponentActivity() {
 
     private fun beginStartFlow() {
         if (SubtitleForegroundService.running) {
-            status.text = "SimulSub 已经在运行，无需重复授权。"
+            status.text = "LiveTrans 已经在运行，无需重复授权。"
             return
         }
         val key = apiKeyInput.text?.toString()?.trim().orEmpty()
@@ -232,13 +232,13 @@ class MainActivity : ComponentActivity() {
         if (!overlayAllowed) {
             pendingSettings = "overlay"
             Log.w(TAG, "Launching overlay settings screen action=${Settings.ACTION_MANAGE_OVERLAY_PERMISSION} uri=package:$packageName")
-            status.text = "请允许 SimulSub 显示悬浮字幕"
+            status.text = "请允许 LiveTrans 显示悬浮字幕"
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return
         }
         if (!hasNotificationListenerAccess()) {
             pendingSettings = "notification"
-            status.text = "请允许 SimulSub 读取活动媒体会话"
+            status.text = "请允许 LiveTrans 读取活动媒体会话"
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             return
         }
@@ -247,7 +247,7 @@ class MainActivity : ComponentActivity() {
 
     private fun continueStartFlow() {
         if (SubtitleForegroundService.running) {
-            status.text = "SimulSub 已经在运行，无需重复授权。"
+            status.text = "LiveTrans 已经在运行，无需重复授权。"
             return
         }
         val key = apiKeyInput.text?.toString()?.trim().orEmpty()
@@ -288,6 +288,6 @@ class MainActivity : ComponentActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
-        private const val TAG = "SimulSubPermission"
+        private const val TAG = "LiveTransPermission"
     }
 }

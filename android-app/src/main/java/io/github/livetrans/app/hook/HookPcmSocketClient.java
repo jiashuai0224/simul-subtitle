@@ -1,4 +1,4 @@
-package io.github.korenkrita.simulsub.hook;
+package io.github.livetrans.app.hook;
 
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
@@ -26,7 +26,7 @@ final class HookPcmSocketClient {
     private static final int TARGET_RATE = 16000;
     private static final int FRAME_BYTES = 640; // 20 ms, mono PCM16
     private static final int MAX_QUEUE = 64;
-    private static final String TAG = "SimulSubHookPCM";
+    private static final String TAG = "LiveTransHookPCM";
     private static volatile boolean firstFrameLogged = false;
 
     private static final ArrayBlockingQueue<byte[]> QUEUE = new ArrayBlockingQueue<>(MAX_QUEUE);
@@ -42,7 +42,7 @@ final class HookPcmSocketClient {
         synchronized (HookPcmSocketClient.class) {
             if (started) return;
             started = true;
-            Thread worker = new Thread(HookPcmSocketClient::sendLoop, "SimulSub-PcmSender");
+            Thread worker = new Thread(HookPcmSocketClient::sendLoop, "LiveTrans-PcmSender");
             worker.setDaemon(true);
             worker.start();
         }
@@ -179,7 +179,7 @@ final class HookPcmSocketClient {
             try {
                 socket = new LocalSocket();
                 socket.connect(new LocalSocketAddress(SOCKET_NAME, LocalSocketAddress.Namespace.ABSTRACT));
-                Log.i(TAG, "Connected to SimulSub PCM receiver");
+                Log.i(TAG, "Connected to LiveTrans PCM receiver");
                 // A reconnect starts a fresh transport epoch; never replay frames queued before it.
                 QUEUE.clear();
                 synchronized (BUFFER_LOCK) { pendingSize = 0; }
