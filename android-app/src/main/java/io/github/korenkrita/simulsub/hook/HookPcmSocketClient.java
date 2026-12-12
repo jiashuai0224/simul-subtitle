@@ -54,26 +54,49 @@ final class HookPcmSocketClient {
             if (track.getAudioFormat() != AudioFormat.ENCODING_PCM_16BIT) return;
             int rate = track.getSampleRate();
             int channels = Math.max(1, Math.min(8, track.getChannelCount()));
-            if (rate < 8000 || rate > 192000 || length < channels) return;
-            int samples = length / channels;
-            int outputCount = Math.max(1, (int) (((long) samples * TARGET_RATE) / rate));
-            byte[] converted = new byte[outputCount * 2];
-            for (int i = 0; i < outputCount; i++) {
-                double position = ((double) i * rate) / TARGET_RATE;
-                int left = Math.min(samples - 1, (int) position);
-                int right = Math.min(samples - 1, left + 1);
-                double fraction = position - left;
-                int a = downmix(source, offset, left, channels);
-                int b = downmix(source, offset, right, channels);
-                int value = (int) Math.round(a + (b - a) * fraction);
-                value = Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, value));
-                converted[i * 2] = (byte) (value & 0xff);
-                converted[i * 2 + 1] = (byte) ((value >>> 8) & 0xff);
-            }
-            append(converted);
+            appendResampled(source, offset, length, rate, channels);
         } catch (Throwable ignored) {
             // Never let diagnostics or conversion failures interfere with TikTok playback.
         }
+    }
+
+    /** AudioTrack also accepts float PCM; normalize it instead of silently dropping the stream. */
+    static void offerFloats(AudioTrack track, float[] source, int offset, int length) {
+        if (!started || source == null || length <= 0) return;
+        try {
+            if (track.getAudioFormat() != AudioFormat.ENCODING_PCM_FLOAT) return;
+            int rate = track.getSampleRate();
+            int channels = Math.max(1, Math.min(8, track.getChannelCount()));
+            if (rate < 8000 || rate > 192000 || length < channels) return;
+            short[] normalized = new short[length];
+            for (int i = 0; i < length; i++) {
+                float sample = Math.max(-1.0f, Math.min(1.0f, source[offset + i]));
+                normalized[i] = (short) Math.round(sample * 32767.0f);
+            }
+            appendResampled(normalized, 0, normalized.length, rate, channels);
+        } catch (Throwable ignored) {
+            // Best-effort capture only; never interfere with playback.
+        }
+    }
+
+    private static void appendResampled(short[] source, int offset, int length, int rate, int channels) {
+        if (rate < 8000 || rate > 192000 || length < channels) return;
+        int samples = length / channels;
+        int outputCount = Math.max(1, (int) (((long) samples * TARGET_RATE) / rate));
+        byte[] converted = new byte[outputCount * 2];
+        for (int i = 0; i < outputCount; i++) {
+            double position = ((double) i * rate) / TARGET_RATE;
+            int left = Math.min(samples - 1, (int) position);
+            int right = Math.min(samples - 1, left + 1);
+            double fraction = position - left;
+            int a = downmix(source, offset, left, channels);
+            int b = downmix(source, offset, right, channels);
+            int value = (int) Math.round(a + (b - a) * fraction);
+            value = Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, value));
+            converted[i * 2] = (byte) (value & 0xff);
+            converted[i * 2 + 1] = (byte) ((value >>> 8) & 0xff);
+        }
+        append(converted);
     }
 
     static void offerBytes(AudioTrack track, byte[] source, int offset, int length) {
