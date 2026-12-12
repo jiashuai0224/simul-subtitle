@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DiagnosticLogger.info(this, "MainActivity", "Application opened sdk=" + Build.VERSION.SDK_INT + " package=" + packageName)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(28), dp(22), dp(24))
@@ -107,6 +108,21 @@ class MainActivity : ComponentActivity() {
                 startService(Intent(this@MainActivity, SubtitleForegroundService::class.java)
                     .setAction(SubtitleForegroundService.ACTION_STOP))
                 status.text = "已发送停止指令"
+            }
+        }, matchWidth())
+        root.addView(Button(this).apply {
+            text = "导出诊断日志到 Download"
+            setOnClickListener {
+                runCatching { DiagnosticLogger.exportToDownloads(this@MainActivity) }
+                    .onSuccess { name ->
+                        status.text = "诊断日志已保存：Download/$name"
+                        Toast.makeText(this@MainActivity, "已导出到 Download/$name", Toast.LENGTH_LONG).show()
+                    }
+                    .onFailure { error ->
+                        DiagnosticLogger.error(this@MainActivity, "Diagnostics", "Export failed", error)
+                        status.text = "导出失败：" + error.message
+                        Toast.makeText(this@MainActivity, "日志导出失败：" + error.message, Toast.LENGTH_LONG).show()
+                    }
             }
         }, matchWidth())
         root.addView(Button(this).apply {
