@@ -17,6 +17,7 @@ import android.widget.AdapterView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -174,12 +175,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Log.i(TAG, "MainActivity onResume pendingSettings=$pendingSettings overlayAllowed=${OverlayPermissionCompat.hasPermission(this)} notificationListenerAllowed=${hasNotificationListenerAccess()}")
         when (pendingSettings) {
             "overlay" -> {
                 if (OverlayPermissionCompat.hasPermission(this)) {
                     pendingSettings = null
                     continueStartFlow()
                 } else {
+                    Log.w(TAG, "Overlay permission still denied after returning from settings")
                     status.text = "悬浮窗权限尚未确认。请开启后返回，再点击“授权并开始翻译”。"
                 }
             }
@@ -206,8 +209,11 @@ class MainActivity : ComponentActivity() {
             return
         }
         vault.save(key)
-        if (!OverlayPermissionCompat.hasPermission(this)) {
+        val overlayAllowed = OverlayPermissionCompat.hasPermission(this)
+        Log.i(TAG, "Start flow permission check overlayAllowed=$overlayAllowed notificationListenerAllowed=${hasNotificationListenerAccess()} package=$packageName")
+        if (!overlayAllowed) {
             pendingSettings = "overlay"
+            Log.w(TAG, "Launching overlay settings screen action=${Settings.ACTION_MANAGE_OVERLAY_PERMISSION} uri=package:$packageName")
             status.text = "请允许 SimulSub 显示悬浮字幕"
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return
@@ -246,7 +252,9 @@ class MainActivity : ComponentActivity() {
 
     private fun hasNotificationListenerAccess(): Boolean {
         val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
-        return enabled.contains(packageName)
+        val allowed = enabled.contains(packageName)
+        Log.d(TAG, "Notification listener check allowed=$allowed settingContainsPackage=${enabled.contains(packageName)}")
+        return allowed
     }
 
     private fun requestProjection() {
@@ -260,4 +268,8 @@ class MainActivity : ComponentActivity() {
     ).apply { bottomMargin = dp(10) }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val TAG = "SimulSubPermission"
+    }
 }
