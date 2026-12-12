@@ -226,7 +226,9 @@ class MainActivity : ComponentActivity() {
         }
         vault.save(key)
         val overlayAllowed = OverlayPermissionCompat.hasPermission(this)
-        Log.i(TAG, "Start flow permission check overlayAllowed=$overlayAllowed notificationListenerAllowed=${hasNotificationListenerAccess()} package=$packageName")
+        val listenerAllowed = hasNotificationListenerAccess()
+        Log.i(TAG, "Start flow permission check overlayAllowed=$overlayAllowed notificationListenerAllowed=$listenerAllowed package=$packageName")
+        DiagnosticLogger.info(this, "Permissions", "Start requested overlayAllowed=$overlayAllowed notificationListenerAllowed=$listenerAllowed audioPermission=" + (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED))
         if (!overlayAllowed) {
             pendingSettings = "overlay"
             Log.w(TAG, "Launching overlay settings screen action=${Settings.ACTION_MANAGE_OVERLAY_PERMISSION} uri=package:$packageName")
