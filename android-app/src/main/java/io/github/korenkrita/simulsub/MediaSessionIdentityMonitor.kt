@@ -27,6 +27,14 @@ class MediaSessionIdentityMonitor(
     private var lastKey: MediaKey? = null
     private var started = false
 
+    private val poll = object : Runnable {
+        override fun run() {
+            if (!started) return
+            refresh()
+            handler.postDelayed(this, IDENTITY_POLL_INTERVAL_MS)
+        }
+    }
+
     private val callback = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
         update(controllers.orEmpty())
     }
@@ -37,6 +45,8 @@ class MediaSessionIdentityMonitor(
         try {
             manager.addOnActiveSessionsChangedListener(callback, listenerComponent, handler)
             refresh()
+            handler.removeCallbacks(poll)
+            handler.postDelayed(poll, IDENTITY_POLL_INTERVAL_MS)
         } catch (t: SecurityException) {
             started = false
             onIdentityChanged(null)
@@ -96,16 +106,20 @@ class MediaSessionIdentityMonitor(
         val metadata = controller.metadata
         val mediaId = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)?.takeIf { it.isNotBlank() }
         val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
+        val displayTitle = metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.takeIf { it.isNotBlank() }
         val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
-        val identity = mediaId ?: listOfNotNull(title, artist).joinToString("|").ifBlank {
-            controller.sessionToken.hashCode().toString()
-        }
+        val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() }
+        // Some video apps keep one mediaId/session token while replacing the playing item.
+        // Include visible title metadata so a changed video can create a fresh subtitle epoch.
+        val identity = listOfNotNull(mediaId, title, displayTitle, artist, album)
+            .joinToString("|").ifBlank { controller.sessionToken.hashCode().toString() }
         return MediaKey("${controller.packageName}:$identity")
     }
 
     fun stop() {
         if (!started) return
         started = false
+        handler.removeCallbacks(poll)
         runCatching { manager.removeOnActiveSessionsChangedListener(callback) }
         callbacks.values.forEach { (controller, observer) ->
             runCatching { controller.unregisterCallback(observer) }
@@ -115,5 +129,9 @@ class MediaSessionIdentityMonitor(
             lastKey = null
             onIdentityChanged(null)
         }
+    }
+
+    companion object {
+        private const val IDENTITY_POLL_INTERVAL_MS = 1_500L
     }
 }
