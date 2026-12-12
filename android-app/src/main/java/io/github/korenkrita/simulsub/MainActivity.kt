@@ -194,23 +194,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * MIUI sometimes reports the overlay grant inconsistently through
-     * Settings.canDrawOverlays(). Confirm the underlying AppOp as a fallback.
-     */
-    private fun hasOverlayPermission(): Boolean {
-        if (Settings.canDrawOverlays(this)) return true
-        return try {
-            val appOps = getSystemService(android.content.Context.APP_OPS_SERVICE) as android.app.AppOpsManager
-            appOps.checkOpNoThrow(
-                android.app.AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
-                android.os.Process.myUid(),
-                packageName,
-            ) == android.app.AppOpsManager.MODE_ALLOWED
-        } catch (_: Exception) {
-            false
-        }
-    }
 
     private fun beginStartFlow() {
         if (SubtitleForegroundService.running) {
@@ -223,7 +206,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         vault.save(key)
-        if (!hasOverlayPermission()) {
+        if (!OverlayPermissionCompat.hasPermission(this)) {
             pendingSettings = "overlay"
             status.text = "请允许 SimulSub 显示悬浮字幕"
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
