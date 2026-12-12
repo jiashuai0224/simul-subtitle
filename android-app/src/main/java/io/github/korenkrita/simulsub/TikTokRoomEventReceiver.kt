@@ -3,16 +3,23 @@ package io.github.korenkrita.simulsub
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 
 /** Validates TikTok lifecycle hook events and forwards room identity to the new session controller. */
 class TikTokRoomEventReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != ACTION) return
-        if (!HookBroadcastSecurity.isTikTokSender(this)) return
+        if (!HookBroadcastSecurity.isTikTokSender(this)) {
+            Log.w(TAG, "Rejected TikTok lifecycle broadcast: sender package mismatch")
+            return
+        }
         val owner = intent.getStringExtra("owner").orEmpty()
         val method = intent.getStringExtra("method").orEmpty()
         val type = intent.getStringExtra("type").orEmpty()
-        if (owner !in ALLOWED_OWNERS || method !in ALLOWED_METHODS) return
+        if (owner !in ALLOWED_OWNERS || method !in ALLOWED_METHODS) {
+            Log.w(TAG, "Ignored lifecycle hook owner=$owner method=$method")
+            return
+        }
         val active = when (type) {
             "LIVE_FRAGMENT_VISIBLE" -> true
             "LIVE_FRAGMENT_HIDDEN" -> false
@@ -39,7 +46,11 @@ class TikTokRoomEventReceiver : BroadcastReceiver() {
             .apply()
 
         // Persist state even if SimulSub is not running. The service reads it when started later.
-        if (!SubtitleForegroundService.running) return
+        Log.i(TAG, "Accepted TikTok lifecycle event type=$type owner=$owner method=$method room=$roomId")
+        if (!SubtitleForegroundService.running) {
+            Log.i(TAG, "Persisted TikTok lifecycle state; service is not running")
+            return
+        }
         val service = Intent(context, SubtitleForegroundService::class.java)
             .setAction(SubtitleForegroundService.ACTION_HOOK_MEDIA_CHANGED)
             .putExtra(EXTRA_PACKAGE_NAME, TIKTOK_PACKAGE)
@@ -49,6 +60,7 @@ class TikTokRoomEventReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val TAG = "SimulSubRoomEvent"
         private const val ACTION = "io.github.korenkrita.simulsub.action.TIKTOK_ROOM_EVENT"
         const val EXTRA_PACKAGE_NAME = "hook_package_name"
         const val EXTRA_ROOM_ID = "hook_room_id"
