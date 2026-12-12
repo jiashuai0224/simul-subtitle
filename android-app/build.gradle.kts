@@ -9,8 +9,8 @@ android {
         applicationId = "io.github.korenkrita.simulsub"
         minSdk = 29
         targetSdk = 35
-        versionCode = 36
-        versionName = "2.0.1"
+        versionCode = 37
+        versionName = "2.0.2"
     }
     signingConfigs {
         create("release") {
