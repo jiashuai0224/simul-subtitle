@@ -127,7 +127,9 @@ class SubtitleForegroundService : Service() {
             HookPcmSocketServer(tiktokUid, hookReceiver, onAudioFrame = ::onTikTokAudioFrame)
         }.onFailure { Log.w(TAG, "TikTok package unavailable; Hook PCM socket disabled", it) }
             .getOrDefault(hookReceiver)
-        val source = CompositePcmAudioSource(PlaybackAudioCapture(mediaProjection), hookSource)
+        val source = CompositePcmAudioSource(PlaybackAudioCapture(mediaProjection) { message ->
+            DiagnosticLogger.info(this, "PlaybackPCM", message)
+        }, hookSource)
         hookAudioSource = hookSource
         compositeSource = source
         bridge = PlaybackTranslationBridge(
@@ -236,6 +238,9 @@ class SubtitleForegroundService : Service() {
         val now = SystemClock.elapsedRealtime()
         val previous = lastHookAudioFrameAt
         lastHookAudioFrameAt = now
+        if (previous == 0L || now - previous > AUTO_HOOK_IDLE_GAP_MS) {
+            DiagnosticLogger.info(this, "HookPCM", "TikTok Hook PCM frame received; timestamp=" + (hookAudioSource?.latestCaptureTimestampMs() ?: 0L))
+        }
         if (hookMediaActive) return
         if (previous == 0L || now - previous > AUTO_HOOK_IDLE_GAP_MS) {
             mainHandler.post { beginAutoHookVideoSession(now) }
