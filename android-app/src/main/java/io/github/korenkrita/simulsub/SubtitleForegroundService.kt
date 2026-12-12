@@ -144,8 +144,11 @@ class SubtitleForegroundService : Service() {
                 val isTikTokMedia = mediaKey?.value?.startsWith("$TIKTOK_PACKAGE:") == true
                 when {
                     isTikTokMedia -> {
-                        compositeSource?.selectSource(AudioSourceKind.LSPOSED_HOOK)
-                        Log.i(TAG, "TikTok media session detected; selecting LSPosed PCM source: ${mediaKey.value}; hookTimestamp=${hookAudioSource?.latestCaptureTimestampMs()} playbackTimestamp=${compositeSource?.latestCaptureTimestampMs()}")
+                        // Prefer Android Playback Capture for TikTok media sessions. The Hook
+                        // transport is optional and may be unavailable even while TikTok plays.
+                        // Selecting it unconditionally would gate off the working playback source.
+                        compositeSource?.selectSource(AudioSourceKind.ANDROID_PLAYBACK)
+                        Log.i(TAG, "TikTok media session detected; selecting Android playback PCM source: ${mediaKey.value}; hookTimestamp=${hookAudioSource?.latestCaptureTimestampMs()} playbackTimestamp=${compositeSource?.latestCaptureTimestampMs()}")
                         val token = activeBridge.beginMedia(mediaKey, GeminiLiveConfig(key), listener!!)
                         Log.i(TAG, "TikTok media session started token=$token")
                     }
@@ -233,10 +236,12 @@ class SubtitleForegroundService : Service() {
         val activeListener = listener ?: return
         if (active && packageName.isNotBlank()) {
             hookMediaActive = true
-            // TikTok process now supplies normalized PCM through the authenticated local socket.
-            compositeSource?.selectSource(AudioSourceKind.LSPOSED_HOOK)
+            // Keep Android Playback Capture as the primary source for LIVE as well. The
+            // authenticated Hook socket remains available for diagnosis/future failover, but
+            // must not disable playback capture merely because the LIVE hook event arrived.
+            compositeSource?.selectSource(AudioSourceKind.ANDROID_PLAYBACK)
             val key = MediaKey("hook:$packageName:${roomId.ifBlank { "live" }}")
-            Log.i(TAG, "TikTok LIVE event active room=$roomId; selecting LSPosed PCM source hookTimestamp=${hookAudioSource?.latestCaptureTimestampMs()} playbackTimestamp=${compositeSource?.latestCaptureTimestampMs()}")
+            Log.i(TAG, "TikTok LIVE event active room=$roomId; selecting Android playback PCM source; hookTimestamp=${hookAudioSource?.latestCaptureTimestampMs()} playbackTimestamp=${compositeSource?.latestCaptureTimestampMs()}")
             // Close the previous transport epoch before accepting the new room's PCM. This also
             // forces the TikTok sender to reconnect and discard any queued frames from the old room.
             if (activeBridge.activeSession()?.mediaKey != key) {
