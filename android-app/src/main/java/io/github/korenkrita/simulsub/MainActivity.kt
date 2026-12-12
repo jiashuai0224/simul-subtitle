@@ -176,7 +176,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         when (pendingSettings) {
             "overlay" -> {
-                if (hasOverlayPermission()) {
+                if (OverlayPermissionCompat.hasPermission(this)) {
                     pendingSettings = null
                     continueStartFlow()
                 } else {
