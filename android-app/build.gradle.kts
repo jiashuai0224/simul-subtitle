@@ -12,7 +12,18 @@ android {
         versionCode = 36
         versionName = "2.0.1"
     }
-    compileOptions {
+    signingConfigs {
+        create("release") {
+            val storePath = System.getenv("SIMULSUB_KEYSTORE_PATH")
+            if (!storePath.isNullOrBlank()) {
+                storeFile = file(storePath)
+                storePassword = System.getenv("SIMULSUB_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("SIMULSUB_KEY_ALIAS")
+                keyPassword = System.getenv("SIMULSUB_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {\n        getByName("release") {\n            signingConfig = signingConfigs.getByName("release")\n        }\n    }\n    compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
