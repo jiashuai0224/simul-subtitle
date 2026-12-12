@@ -15,7 +15,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import io.github.korenkrita.simulsub.domain.CoordinatorSnapshot
+import io.github.livetrans.domain.CoordinatorSnapshot
 
 /**
  * Scrollable live/history overlay. The background is normally transparent so subtitles blend

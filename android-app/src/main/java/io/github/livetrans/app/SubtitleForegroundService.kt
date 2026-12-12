@@ -16,24 +16,24 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import io.github.korenkrita.simulsub.audiocapture.AudioSourceKind
-import io.github.korenkrita.simulsub.audiocapture.CompositePcmAudioSource
-import io.github.korenkrita.simulsub.audiocapture.HookAudioCaptureAdapter
-import io.github.korenkrita.simulsub.audiocapture.HookPcmSocketServer
-import io.github.korenkrita.simulsub.audiocapture.PcmAudioSource
-import io.github.korenkrita.simulsub.audiocapture.PlaybackAudioCapture
-import io.github.korenkrita.simulsub.audiocapture.PlaybackTranslationBridge
-import io.github.korenkrita.simulsub.coordinator.GeminiTranscriptPairer
-import io.github.korenkrita.simulsub.coordinator.SubtitleCoordinator
-import io.github.korenkrita.simulsub.domain.CoordinatorEffect
-import io.github.korenkrita.simulsub.domain.MediaKey
-import io.github.korenkrita.simulsub.domain.SessionToken
-import io.github.korenkrita.simulsub.engine.gemini.Gemini4LiveTranslationEngine
-import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveConfig
-import io.github.korenkrita.simulsub.engine.gemini.GeminiLiveEvent
-import io.github.korenkrita.simulsub.mediasession.LiveTranslationEngineFactory
-import io.github.korenkrita.simulsub.mediasession.MediaSessionListener
-import io.github.korenkrita.simulsub.storage.SqliteSubtitleRepository
+import io.github.livetrans.audiocapture.AudioSourceKind
+import io.github.livetrans.audiocapture.CompositePcmAudioSource
+import io.github.livetrans.audiocapture.HookAudioCaptureAdapter
+import io.github.livetrans.audiocapture.HookPcmSocketServer
+import io.github.livetrans.audiocapture.PcmAudioSource
+import io.github.livetrans.audiocapture.PlaybackAudioCapture
+import io.github.livetrans.audiocapture.PlaybackTranslationBridge
+import io.github.livetrans.coordinator.GeminiTranscriptPairer
+import io.github.livetrans.coordinator.SubtitleCoordinator
+import io.github.livetrans.domain.CoordinatorEffect
+import io.github.livetrans.domain.MediaKey
+import io.github.livetrans.domain.SessionToken
+import io.github.livetrans.engine.gemini.Gemini4LiveTranslationEngine
+import io.github.livetrans.engine.gemini.GeminiLiveConfig
+import io.github.livetrans.engine.gemini.GeminiLiveEvent
+import io.github.livetrans.mediasession.LiveTranslationEngineFactory
+import io.github.livetrans.mediasession.MediaSessionListener
+import io.github.livetrans.storage.SqliteSubtitleRepository
 
 class SubtitleForegroundService : Service() {
     private var projection: MediaProjection? = null
