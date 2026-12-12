@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class PlaybackAudioCapture(
     private val projection: MediaProjection,
+    private val onDiagnostic: (String) -> Unit = {},
 ) : PcmAudioSource {
     private val running = AtomicBoolean(false)
     private val accepting = AtomicBoolean(false)
@@ -56,7 +57,9 @@ class PlaybackAudioCapture(
             }
             recorder = audioRecord
             audioRecord.startRecording()
-            Log.i(TAG, "Playback AudioRecord started state=${audioRecord.state} recordingState=${audioRecord.recordingState} sampleRate=$SAMPLE_RATE minBuffer=$minBuffer configuredBuffer=${maxOf(minBuffer, FRAME_BYTES * 4)}")
+            val startedMessage = "Playback AudioRecord started state=${audioRecord.state} recordingState=${audioRecord.recordingState} sampleRate=$SAMPLE_RATE minBuffer=$minBuffer configuredBuffer=${maxOf(minBuffer, FRAME_BYTES * 4)}"
+            Log.i(TAG, startedMessage)
+            runCatching { onDiagnostic(startedMessage) }
             check(audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 "Playback AudioRecord did not enter recording state"
             }
@@ -78,7 +81,9 @@ class PlaybackAudioCapture(
 
     override fun setAcceptingAudio(active: Boolean) {
         accepting.set(active)
-        Log.i(TAG, "Playback capture forwarding gate=$active running=${running.get()} recordingState=${recorder?.recordingState}")
+        val gateMessage = "Playback capture forwarding gate=$active running=${running.get()} recordingState=${recorder?.recordingState}"
+        Log.i(TAG, gateMessage)
+        runCatching { onDiagnostic(gateMessage) }
     }
 
     override fun latestCaptureTimestampMs(): Long = latestTimestampMs
@@ -119,7 +124,9 @@ class PlaybackAudioCapture(
                 }).coerceAtLeast(0L)
                 latestTimestampMs = capturedAtMs
                 if (readCount == 1L || readCount % 100L == 0L) {
-                    Log.i(TAG, "Playback capture readCount=$readCount bytes=$alignedCount rms=$rms peak=$peak accepting=${accepting.get()} timestampMs=$capturedAtMs")
+                    val levelMessage = "Playback capture readCount=$readCount bytes=$alignedCount rms=$rms peak=$peak accepting=${accepting.get()} timestampMs=$capturedAtMs"
+                    Log.i(TAG, levelMessage)
+                    runCatching { onDiagnostic(levelMessage) }
                 }
                 if (accepting.get()) {
                     runCatching {
