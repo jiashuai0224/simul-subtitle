@@ -102,6 +102,7 @@ class HookPcmSocketServer(
         val input = DataInputStream(socket.inputStream)
         var firstFrameLogged = false
         var frameCount = 0L
+        var acceptedFrameCount = 0L
         while (running.get() && !socket.isClosed) {
             val magic = input.readInt()
             val version = input.readUnsignedShort()
@@ -115,14 +116,15 @@ class HookPcmSocketServer(
             }
             val pcm = ByteArray(payloadSize)
             input.readFully(pcm)
-            receiver.submitFrame(pcm, timestampMs.takeIf { it > 0L } ?: SystemClock.elapsedRealtime())
+            val accepted = receiver.submitFrame(pcm, timestampMs.takeIf { it > 0L } ?: SystemClock.elapsedRealtime())
+            if (accepted) acceptedFrameCount += 1
             runCatching { onAudioFrame() }
             frameCount += 1
             if (!firstFrameLogged) {
                 firstFrameLogged = true
-                Log.i(TAG, "First TikTok PCM frame received: bytes=$payloadSize timestamp=$timestampMs")
+                Log.i(TAG, "First TikTok PCM frame received: bytes=$payloadSize timestamp=$timestampMs accepted=$accepted")
             } else if (frameCount % 500L == 0L) {
-                Log.d(TAG, "TikTok PCM frames received=$frameCount")
+                Log.i(TAG, "TikTok PCM frames received=$frameCount accepted=$acceptedFrameCount receiverGateAccepted=$accepted")
             }
         }
     }
