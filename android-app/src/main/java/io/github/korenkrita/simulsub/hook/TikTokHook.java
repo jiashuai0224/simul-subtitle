@@ -24,6 +24,7 @@ public final class TikTokHook implements IXposedHookLoadPackage {
     private static final String LIVE_FRAGMENT = "com.bytedance.android.livesdk.chatroom.ui.LivePlayFragment";
     private static final String ROOM_FRAGMENT = "com.bytedance.android.livesdk.LiveRoomFragment";
     private static final Set<String> INSTALLED = new HashSet<>();
+    private static volatile boolean firstAudioWriteLogged = false;
 
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
         if (!TIKTOK.equals(lp.packageName)) return;
@@ -55,6 +56,17 @@ public final class TikTokHook implements IXposedHookLoadPackage {
                         int written = (Integer) p.getResult();
                         if (written <= 0 || p.args == null || p.args.length < 3) return;
                         AudioTrack track = (AudioTrack) p.thisObject;
+                        if (!firstAudioWriteLogged) {
+                            firstAudioWriteLogged = true;
+                            Object payload = p.args[0];
+                            XposedBridge.log(TAG + "first AudioTrack.write pid=" + android.os.Process.myPid()
+                                + " process=" + android.app.Application.getProcessName()
+                                + " encoding=" + track.getAudioFormat()
+                                + " rate=" + track.getSampleRate()
+                                + " channels=" + track.getChannelCount()
+                                + " payload=" + (payload == null ? "null" : payload.getClass().getSimpleName())
+                                + " written=" + written);
+                        }
                         int offset = p.args[1] instanceof Integer ? (Integer) p.args[1] : 0;
                         Object data = p.args[0];
                         if (data instanceof short[]) {
