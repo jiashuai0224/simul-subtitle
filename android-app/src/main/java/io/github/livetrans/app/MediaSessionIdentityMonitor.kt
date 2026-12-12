@@ -9,7 +9,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
-import io.github.livetrans.app.domain.MediaKey
+import io.github.livetrans.domain.MediaKey
 
 /**
  * Resolves ordinary video/audio playback to media identities and observes metadata changes inside
