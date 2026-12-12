@@ -15,6 +15,8 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    env:
+      HAS_RELEASE_SIGNING: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 != '' && secrets.SIMULSUB_KEYSTORE_PASSWORD != '' && secrets.SIMULSUB_KEY_ALIAS != '' && secrets.SIMULSUB_KEY_PASSWORD != '' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +43,7 @@ jobs:
           :android-app:assembleDebug
 
       - name: Prepare stable release signing key
-        if: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 != '' && secrets.SIMULSUB_KEYSTORE_PASSWORD != '' && secrets.SIMULSUB_KEY_ALIAS != '' && secrets.SIMULSUB_KEY_PASSWORD != '' }}
+        if: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.SIMULSUB_KEYSTORE_PASSWORD }}
@@ -54,10 +56,10 @@ jobs:
           echo "SIMULSUB_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
           echo "SIMULSUB_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
       - name: Build signed release APK
-        if: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 != '' && secrets.SIMULSUB_KEYSTORE_PASSWORD != '' && secrets.SIMULSUB_KEY_ALIAS != '' && secrets.SIMULSUB_KEY_PASSWORD != '' }}
+        if: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
         run: ./gradlew --no-daemon --max-workers=2 :android-app:assembleRelease
       - name: Upload signed release APK
-        if: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 != '' && secrets.SIMULSUB_KEYSTORE_PASSWORD != '' && secrets.SIMULSUB_KEY_ALIAS != '' && secrets.SIMULSUB_KEY_PASSWORD != '' }}
+        if: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: simulsub-gemini4-release-v2.0.1-36
