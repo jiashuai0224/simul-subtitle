@@ -7,6 +7,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -143,7 +144,14 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
             y = dp(72)
             x = 0
         }
-        windowManager.addView(panel, params)
+        Log.i(TAG, "Attempting overlay addView package=${appContext.packageName} width=${params.width} height=${params.height} type=${params.type} flags=${params.flags} density=${appContext.resources.displayMetrics.density}")
+        try {
+            windowManager.addView(panel, params)
+        } catch (error: Throwable) {
+            Log.e(TAG, "Overlay addView failed type=${params.type} attachedRoot=${panel.isAttachedToWindow}", error)
+            throw error
+        }
+        Log.i(TAG, "Overlay addView succeeded attached=${panel.isAttachedToWindow}")
         root = panel
         scroll = scroller
         content = text
@@ -217,6 +225,7 @@ class SubtitleOverlayController(context: Context) : AutoCloseable {
         (value * appContext.resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val TAG = "SimulSubOverlay"
         private const val MAX_HISTORY_SEGMENTS = 200
         private const val REVEAL_DURATION_MS = 1_800L
     }
