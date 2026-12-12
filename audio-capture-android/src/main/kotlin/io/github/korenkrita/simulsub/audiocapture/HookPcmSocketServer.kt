@@ -21,6 +21,7 @@ class HookPcmSocketServer(
     private val expectedPeerUid: Int,
     private val receiver: HookAudioCaptureAdapter,
     private val socketName: String = SOCKET_NAME,
+    private val onAudioFrame: () -> Unit = {},
 ) : PcmAudioSource {
     private val running = AtomicBoolean(false)
     @Volatile private var listener: PlaybackCaptureListener? = null
@@ -99,6 +100,7 @@ class HookPcmSocketServer(
             val pcm = ByteArray(payloadSize)
             input.readFully(pcm)
             receiver.submitFrame(pcm, timestampMs.takeIf { it > 0L } ?: SystemClock.elapsedRealtime())
+            runCatching { onAudioFrame() }
             frameCount += 1
             if (!firstFrameLogged) {
                 firstFrameLogged = true
