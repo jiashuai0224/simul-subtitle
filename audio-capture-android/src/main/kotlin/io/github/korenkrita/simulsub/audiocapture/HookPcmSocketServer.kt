@@ -4,6 +4,7 @@ import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.os.SystemClock
+import android.util.Log
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
@@ -69,6 +70,7 @@ class HookPcmSocketServer(
                 }
                 client?.let { runCatching { it.close() } }
                 client = accepted
+                Log.i(TAG, "Authenticated TikTok PCM client connected uid=$peerUid")
                 readFrames(accepted)
             } catch (t: Throwable) {
                 if (running.get() && t !is EOFException) report("Hook PCM client disconnected", t)
@@ -81,6 +83,8 @@ class HookPcmSocketServer(
 
     private fun readFrames(socket: LocalSocket) {
         val input = DataInputStream(socket.inputStream)
+        var firstFrameLogged = false
+        var frameCount = 0L
         while (running.get() && !socket.isClosed) {
             val magic = input.readInt()
             val version = input.readUnsignedShort()
@@ -95,6 +99,13 @@ class HookPcmSocketServer(
             val pcm = ByteArray(payloadSize)
             input.readFully(pcm)
             receiver.submitFrame(pcm, timestampMs.takeIf { it > 0L } ?: SystemClock.elapsedRealtime())
+            frameCount += 1
+            if (!firstFrameLogged) {
+                firstFrameLogged = true
+                Log.i(TAG, "First TikTok PCM frame received: bytes=$payloadSize timestamp=$timestampMs")
+            } else if (frameCount % 500L == 0L) {
+                Log.d(TAG, "TikTok PCM frames received=$frameCount")
+            }
         }
     }
 
@@ -115,6 +126,7 @@ class HookPcmSocketServer(
     }
 
     companion object {
+        private const val TAG = "SimulSubHookPcm"
         const val SOCKET_NAME = "simulsub_hook_pcm_v1"
         const val FRAME_MAGIC = 0x53535043 // "SSPC"
         const val PROTOCOL_VERSION = 1
