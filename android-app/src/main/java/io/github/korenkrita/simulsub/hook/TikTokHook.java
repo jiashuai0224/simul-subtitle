@@ -62,6 +62,11 @@ public final class TikTokHook implements IXposedHookLoadPackage {
                             if (offset >= 0 && offset < pcm.length)
                                 HookPcmSocketClient.offerShorts(track, pcm, offset,
                                     Math.min(written, pcm.length - offset));
+                        } else if (data instanceof float[]) {
+                            float[] pcm = (float[]) data;
+                            if (offset >= 0 && offset < pcm.length)
+                                HookPcmSocketClient.offerFloats(track, pcm, offset,
+                                    Math.min(written, pcm.length - offset));
                         } else if (data instanceof byte[]) {
                             byte[] pcm = (byte[]) data;
                             if (offset >= 0 && offset < pcm.length)
