@@ -14,7 +14,6 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
-import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import io.github.korenkrita.simulsub.audiocapture.AudioSourceKind
@@ -121,12 +120,12 @@ class SubtitleForegroundService : Service() {
             activeBridge.latestCaptureTimestampMs()
         }
         overlay = SubtitleOverlayController(this).also { controller ->
-            if (Settings.canDrawOverlays(this)) {
+            if (OverlayPermissionCompat.hasPermission(this)) {
                 runCatching { controller.show() }
                     .onSuccess { Log.i(TAG, "Subtitle overlay attached successfully") }
                     .onFailure { Log.e(TAG, "Subtitle overlay attach failed", it) }
             } else {
-                Log.e(TAG, "Overlay permission missing while starting subtitle service")
+                Log.e(TAG, "Overlay permission missing while starting subtitle service; AppOps check also denied")
             }
         }
         listener = createSessionListener()
