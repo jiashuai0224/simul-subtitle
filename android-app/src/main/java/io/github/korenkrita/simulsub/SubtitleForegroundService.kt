@@ -138,12 +138,28 @@ class SubtitleForegroundService : Service() {
         monitor = MediaSessionIdentityMonitor(this) { mediaKey ->
             Log.i(TAG, "Media identity changed: " + (mediaKey?.value ?: "none") + "; hookActive=" + hookMediaActive)
             if (!hookMediaActive) {
-                if (mediaKey == null) {
-                    activeBridge.stopMedia(listener)
-                } else {
-                    compositeSource?.selectSource(AudioSourceKind.ANDROID_PLAYBACK)
-                    Log.i(TAG, "Starting Android playback translation session: " + mediaKey.value)
-                    activeBridge.beginMedia(mediaKey, GeminiLiveConfig(key), listener!!)
+                val recentHookAudio = lastHookAudioFrameAt > 0L &&
+                    SystemClock.elapsedRealtime() - lastHookAudioFrameAt <= AUTO_HOOK_IDLE_GAP_MS
+                val isTikTokMedia = mediaKey?.value?.startsWith("$TIKTOK_PACKAGE:") == true
+                when {
+                    isTikTokMedia -> {
+                        compositeSource?.selectSource(AudioSourceKind.LSPOSED_HOOK)
+                        Log.i(TAG, "TikTok media session detected; selecting LSPosed PCM source: " + mediaKey.value)
+                        activeBridge.beginMedia(mediaKey, GeminiLiveConfig(key), listener!!)
+                    }
+                    mediaKey == null && recentHookAudio -> {
+                        // A TikTok feed can play without publishing a MediaSession. Keep the
+                        // session inferred from its authenticated AudioTrack PCM stream.
+                        Log.d(TAG, "No Android MediaSession; retaining active TikTok Hook PCM session")
+                    }
+                    mediaKey == null -> {
+                        activeBridge.stopMedia(listener)
+                    }
+                    else -> {
+                        compositeSource?.selectSource(AudioSourceKind.ANDROID_PLAYBACK)
+                        Log.i(TAG, "Starting Android playback translation session: " + mediaKey.value)
+                        activeBridge.beginMedia(mediaKey, GeminiLiveConfig(key), listener!!)
+                    }
                 }
             }
         }
@@ -151,6 +167,16 @@ class SubtitleForegroundService : Service() {
             monitor?.start()
             runtimeStarted = true
             running = true
+            // TikTok may already be playing while the service/socket is being initialized.
+            // The first PCM callback can arrive before runtimeStarted; promote that recent stream now.
+            if (!mediaPrefs.getBoolean(PREF_HOOK_ACTIVE, false)) {
+                val recentHookFrame = lastHookAudioFrameAt
+                if (recentHookFrame > 0L &&
+                    SystemClock.elapsedRealtime() - recentHookFrame <= AUTO_HOOK_IDLE_GAP_MS
+                ) {
+                    beginAutoHookVideoSession(recentHookFrame)
+                }
+            }
             if (mediaPrefs.getBoolean(PREF_HOOK_ACTIVE, false)) {
                 handleHookMediaEvent(
                     Intent(ACTION_HOOK_MEDIA_CHANGED)
