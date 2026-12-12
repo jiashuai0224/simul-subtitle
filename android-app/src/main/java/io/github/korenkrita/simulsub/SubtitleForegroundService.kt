@@ -188,8 +188,6 @@ class SubtitleForegroundService : Service() {
         if (lastHookAudioFrameAt - frameAt > AUTO_HOOK_IDLE_GAP_MS) return
         val activeBridge = bridge ?: return
         val activeListener = listener ?: return
-        val current = activeBridge.activeSession()
-        if (current != null && current.mediaKey.value.startsWith("hook-video:$TIKTOK_PACKAGE:")) return
         hookAutoMediaEpoch += 1L
         val key = MediaKey("hook-video:$TIKTOK_PACKAGE:$hookAutoMediaEpoch")
         Log.i(TAG, "TikTok feed audio detected; starting automatic video session epoch=$hookAutoMediaEpoch")
