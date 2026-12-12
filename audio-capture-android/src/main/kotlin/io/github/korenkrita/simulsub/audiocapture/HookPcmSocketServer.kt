@@ -9,6 +9,7 @@ import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Receives normalized 16 kHz mono PCM16 frames from the TikTok process.
@@ -26,7 +27,7 @@ class HookPcmSocketServer(
     private val running = AtomicBoolean(false)
     @Volatile private var listener: PlaybackCaptureListener? = null
     @Volatile private var server: LocalServerSocket? = null
-    @Volatile private var client: LocalSocket? = null
+    private val clients = ConcurrentHashMap.newKeySet<LocalSocket>()
     @Volatile private var worker: Thread? = null
 
     override fun start(listener: PlaybackCaptureListener) {
@@ -49,7 +50,7 @@ class HookPcmSocketServer(
 
     override fun setAcceptingAudio(active: Boolean) {
         receiver.setAcceptingAudio(active)
-        if (!active) runCatching { client?.close() }
+        if (!active) clients.toList().forEach { socket -> runCatching { socket.close() } }
     }
 
     override fun latestCaptureTimestampMs(): Long = receiver.latestCaptureTimestampMs()
@@ -69,15 +70,30 @@ class HookPcmSocketServer(
                     report("Rejected Hook PCM peer uid=$peerUid", null)
                     continue
                 }
-                client?.let { runCatching { it.close() } }
-                client = accepted
-                Log.i(TAG, "Authenticated TikTok PCM client connected uid=$peerUid")
-                readFrames(accepted)
+                // Do not let an idle TikTok process monopolize accept(): each authenticated process
+                // gets its own reader so the process that actually owns the AudioTrack can deliver PCM.
+                clients.add(accepted)
+                Log.i(TAG, "Authenticated TikTok PCM client connected uid=$peerUid activeClients=${clients.size}")
+                Thread({
+                    try {
+                        readFrames(accepted)
+                    } catch (t: Throwable) {
+                        if (running.get() && t !is EOFException) {
+                            report("Hook PCM client disconnected", t)
+                        }
+                    } finally {
+                        clients.remove(accepted)
+                        runCatching { accepted.close() }
+                        Log.i(TAG, "TikTok PCM client disconnected activeClients=${clients.size}")
+                    }
+                }, "SimulSub-HookPcmClient").apply {
+                    isDaemon = true
+                    start()
+                }
             } catch (t: Throwable) {
-                if (running.get() && t !is EOFException) report("Hook PCM client disconnected", t)
-            } finally {
-                if (client === accepted) client = null
+                clients.remove(accepted)
                 runCatching { accepted.close() }
+                if (running.get() && t !is EOFException) report("Hook PCM client setup failed", t)
             }
         }
     }
@@ -118,11 +134,11 @@ class HookPcmSocketServer(
     override fun close() {
         if (!running.compareAndSet(true, false)) return
         receiver.close()
-        runCatching { client?.close() }
+        clients.toList().forEach { socket -> runCatching { socket.close() } }
+        clients.clear()
         runCatching { server?.close() }
         worker?.interrupt()
         worker = null
-        client = null
         server = null
         listener = null
     }
