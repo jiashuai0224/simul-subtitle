@@ -28,7 +28,7 @@ object DiagnosticLogger {
                 }
                 val safeMessage = message.replace(
                     Regex("(?i)(api[_ -]?key|authorization|bearer)\\s*[:=]\\s*[^\\s,;]+"),
-                    "$1=<redacted>"
+                    "${"$"}1=<redacted>"
                 )
                 val line = "${formatter.format(Date())} $level/$component [${Thread.currentThread().name}] $safeMessage" +
                     (error?.let { " | ${it.javaClass.simpleName}: ${it.message}" } ?: "") + "\n"
