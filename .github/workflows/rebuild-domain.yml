@@ -16,7 +16,7 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     env:
-      HAS_RELEASE_SIGNING: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 != '' && secrets.LIVETRANS_KEYSTORE_PASSWORD != '' && secrets.LIVETRANS_KEY_ALIAS != '' && secrets.LIVETRANS_KEY_PASSWORD != '' }}
+      HAS_RELEASE_SIGNING: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 != '' && secrets.SIMULSUB_KEYSTORE_PASSWORD != '' && secrets.SIMULSUB_KEY_ALIAS != '' && secrets.SIMULSUB_KEY_PASSWORD != '' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -46,9 +46,9 @@ jobs:
         if: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.SIMULSUB_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.LIVETRANS_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.LIVETRANS_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.LIVETRANS_KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.SIMULSUB_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIMULSUB_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIMULSUB_KEY_PASSWORD }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/livetrans-release.jks"
           echo "LIVETRANS_KEYSTORE_PATH=$RUNNER_TEMP/livetrans-release.jks" >> "$GITHUB_ENV"
@@ -62,7 +62,7 @@ jobs:
         if: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: livetrans-gemini4-release-v2.0.2-37
+          name: livetrans-gemini4-release-v2.1.0-39
           path: android-app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
