@@ -134,6 +134,10 @@ class SqliteSubtitleRepository(context: Context) : SubtitleRepository {
         )
     }
 
+    override fun clearAllHistory() {
+        helper.writableDatabase.delete(SubtitleDbHelper.TABLE, null, null)
+    }
+
     private class SubtitleDbHelper(context: Context) :
         SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
         override fun onCreate(db: SQLiteDatabase) {

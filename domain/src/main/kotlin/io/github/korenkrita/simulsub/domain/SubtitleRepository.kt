@@ -15,4 +15,5 @@ interface SubtitleRepository {
     fun loadCommitted(sessionId: SessionId): List<SubtitleSegment>
     fun loadMediaHistory(mediaKey: MediaKey): List<SubtitleSegment>
     fun clearMediaHistory(mediaKey: MediaKey)
+    fun clearAllHistory()
 }

@@ -119,8 +119,13 @@ class SubtitleForegroundService : Service() {
             }
         }, mainHandler)
 
-        lastMediaKey = mediaPrefs.getString(PREF_LAST_MEDIA_KEY, null)
-            ?.takeIf { it.isNotBlank() }?.let(::MediaKey)
+        // Subtitle history is intentionally session-scoped, not an archive. A fresh runtime
+        // must never restore subtitles from a previous app/service run.
+        runCatching { repository.clearAllHistory() }
+            .onSuccess { DiagnosticLogger.info(this, "SubtitleHistory", "Cleared persisted history at runtime startup") }
+            .onFailure { Log.e(TAG, "Unable to clear persisted subtitle history at startup", it) }
+        lastMediaKey = null
+        mediaPrefs.edit().remove(PREF_LAST_MEDIA_KEY).apply()
         val hookReceiver = HookAudioCaptureAdapter()
         val hookSource: PcmAudioSource = runCatching {
             val tiktokUid = packageManager.getApplicationInfo(TIKTOK_PACKAGE, 0).uid
@@ -293,13 +298,15 @@ class SubtitleForegroundService : Service() {
     private fun createSessionListener() = object : MediaSessionListener {
         override fun onMediaChanged(previous: SessionToken?, current: SessionToken) {
             val oldKey = previous?.mediaKey ?: lastMediaKey
-            if (oldKey != null && oldKey != current.mediaKey) {
-                repository.clearMediaHistory(oldKey)
-            }
+            // A new media epoch starts with a blank overlay and blank history. Do not reload
+            // rows previously stored for the same media key (TikTok may reuse a session token).
+            runCatching { repository.clearAllHistory() }
+                .onFailure { Log.e(TAG, "Unable to clear subtitle history on media switch", it) }
+            DiagnosticLogger.info(this@SubtitleForegroundService, "SubtitleHistory",
+                "Media changed old=${oldKey?.value ?: "none"} new=${current.mediaKey.value}; persisted history cleared")
             lastMediaKey = current.mediaKey
             mediaPrefs.edit().putString(PREF_LAST_MEDIA_KEY, current.mediaKey.value).apply()
-            val restored = repository.loadMediaHistory(current.mediaKey)
-            applyEffects(pairer?.activate(current, restored).orEmpty())
+            applyEffects(pairer?.activate(current, emptyList()).orEmpty())
         }
 
         override fun onEngineEvent(event: GeminiLiveEvent) {
