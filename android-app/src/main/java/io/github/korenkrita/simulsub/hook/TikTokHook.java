@@ -25,9 +25,11 @@ public final class TikTokHook implements IXposedHookLoadPackage {
     private static final String ROOM_FRAGMENT = "com.bytedance.android.livesdk.LiveRoomFragment";
     private static final Set<String> INSTALLED = new HashSet<>();
     private static volatile boolean firstAudioWriteLogged = false;
+    private static volatile String currentProcessName = "unknown";
 
     @Override public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
         if (!TIKTOK.equals(lp.packageName)) return;
+        currentProcessName = lp.processName;
         XposedBridge.log(TAG + "loaded in TikTok process " + lp.processName + "; pid=" + android.os.Process.myPid());
         HookPcmSocketClient.start();
         hookAudioTrackWrites();
@@ -60,7 +62,7 @@ public final class TikTokHook implements IXposedHookLoadPackage {
                             firstAudioWriteLogged = true;
                             Object payload = p.args[0];
                             XposedBridge.log(TAG + "first AudioTrack.write pid=" + android.os.Process.myPid()
-                                + " process=" + android.app.Application.getProcessName()
+                                + " process=" + currentProcessName
                                 + " encoding=" + track.getAudioFormat()
                                 + " rate=" + track.getSampleRate()
                                 + " channels=" + track.getChannelCount()
