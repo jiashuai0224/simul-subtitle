@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -41,6 +42,8 @@ class SubtitleForegroundService : Service() {
     private var compositeSource: CompositePcmAudioSource? = null
     private var hookAudioSource: PcmAudioSource? = null
     private var hookMediaActive = false
+    @Volatile private var lastHookAudioFrameAt = 0L
+    private var hookAutoMediaEpoch = 0L
     private var pairer: GeminiTranscriptPairer? = null
     private var monitor: MediaSessionIdentityMonitor? = null
     private var overlay: SubtitleOverlayController? = null
@@ -102,7 +105,7 @@ class SubtitleForegroundService : Service() {
         val hookReceiver = HookAudioCaptureAdapter()
         val hookSource: PcmAudioSource = runCatching {
             val tiktokUid = packageManager.getApplicationInfo(TIKTOK_PACKAGE, 0).uid
-            HookPcmSocketServer(tiktokUid, hookReceiver)
+            HookPcmSocketServer(tiktokUid, hookReceiver, onAudioFrame = ::onTikTokAudioFrame)
         }.onFailure { Log.w(TAG, "TikTok package unavailable; Hook PCM socket disabled", it) }
             .getOrDefault(hookReceiver)
         val source = CompositePcmAudioSource(PlaybackAudioCapture(mediaProjection), hookSource)
@@ -162,6 +165,37 @@ class SubtitleForegroundService : Service() {
             stopRuntime()
             stopSelf()
         }
+    }
+
+    /**
+     * TikTok feed videos do not always publish a MediaSession or trigger LIVE lifecycle hooks.
+     * The authenticated PCM stream itself is therefore the fallback signal that playback began.
+     * A long audio-write gap starts a fresh epoch, covering pause/resume and most video changes.
+     */
+    private fun onTikTokAudioFrame() {
+        val now = SystemClock.elapsedRealtime()
+        val previous = lastHookAudioFrameAt
+        lastHookAudioFrameAt = now
+        if (hookMediaActive) return
+        if (previous == 0L || now - previous > AUTO_HOOK_IDLE_GAP_MS) {
+            mainHandler.post { beginAutoHookVideoSession(now) }
+        }
+    }
+
+    private fun beginAutoHookVideoSession(frameAt: Long) {
+        if (!runtimeStarted || hookMediaActive) return
+        // Ignore delayed callbacks if another audio epoch has already superseded this one.
+        if (lastHookAudioFrameAt - frameAt > AUTO_HOOK_IDLE_GAP_MS) return
+        val activeBridge = bridge ?: return
+        val activeListener = listener ?: return
+        val current = activeBridge.activeSession()
+        if (current != null && current.mediaKey.value.startsWith("hook-video:$TIKTOK_PACKAGE:")) return
+        hookAutoMediaEpoch += 1L
+        val key = MediaKey("hook-video:$TIKTOK_PACKAGE:$hookAutoMediaEpoch")
+        Log.i(TAG, "TikTok feed audio detected; starting automatic video session epoch=$hookAutoMediaEpoch")
+        compositeSource?.selectSource(AudioSourceKind.LSPOSED_HOOK)
+        activeBridge.stopMedia(activeListener)
+        activeBridge.beginMedia(key, GeminiLiveConfig(apiKey ?: return), activeListener)
     }
 
     private fun handleHookMediaEvent(intent: Intent) {
@@ -305,6 +339,7 @@ class SubtitleForegroundService : Service() {
         private const val TIKTOK_PACKAGE = "com.zhiliaoapp.musically"
         private const val CHANNEL_ID = "simulsub_translation"
         private const val NOTIFICATION_ID = 4107
+        private const val AUTO_HOOK_IDLE_GAP_MS = 7_000L
         private const val PREF_LAST_MEDIA_KEY = "last_media_key"
         private const val PREF_HOOK_ACTIVE = "hookLiveActive"
         private const val PREF_HOOK_ROOM_ID = "hookRoomId"
