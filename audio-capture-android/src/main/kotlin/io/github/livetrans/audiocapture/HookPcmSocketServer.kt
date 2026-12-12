@@ -147,7 +147,7 @@ class HookPcmSocketServer(
 
     companion object {
         private const val TAG = "SimulSubHookPcm"
-        const val SOCKET_NAME = "simulsub_hook_pcm_v1"
+        const val SOCKET_NAME = "livetrans_hook_pcm_v1"
         const val FRAME_MAGIC = 0x53535043 // "SSPC"
         const val PROTOCOL_VERSION = 1
         const val MIN_FRAME_BYTES = 320 // 10 ms at 16 kHz mono PCM16

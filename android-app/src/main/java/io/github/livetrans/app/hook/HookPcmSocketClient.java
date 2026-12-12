@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
  * enqueue complete 20 ms frames; a dedicated worker owns the local socket and reconnect loop.
  */
 final class HookPcmSocketClient {
-    private static final String SOCKET_NAME = "simulsub_hook_pcm_v1";
+    private static final String SOCKET_NAME = "livetrans_hook_pcm_v1";
     private static final int MAGIC = 0x53535043; // SSPC
     private static final int VERSION = 1;
     private static final int TARGET_RATE = 16000;

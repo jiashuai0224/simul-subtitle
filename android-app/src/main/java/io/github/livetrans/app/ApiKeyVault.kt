@@ -59,7 +59,7 @@ class ApiKeyVault(context: Context) {
 
     companion object {
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        private const val KEY_ALIAS = "simulsub.gemini.api-key.v1"
+        private const val KEY_ALIAS = "livetrans.gemini.api-key.v1"
         private const val KEY_NAME = "gemini_api_key"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val IV_LENGTH = 12
