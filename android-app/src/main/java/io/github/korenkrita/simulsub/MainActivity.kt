@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var apiKeyInput: EditText
     private lateinit var status: TextView
     private val vault by lazy { ApiKeyVault(this) }
-    private var waitingForSettings = false
+    private var pendingSettings: String? = null
 
     private val projectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -174,13 +174,31 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (waitingForSettings) {
-            waitingForSettings = false
-            beginStartFlow()
+        when (pendingSettings) {
+            "overlay" -> {
+                if (Settings.canDrawOverlays(this)) {
+                    pendingSettings = null
+                    continueStartFlow()
+                } else {
+                    status.text = "悬浮窗权限尚未确认。请开启后返回，再点击“授权并开始翻译”。"
+                }
+            }
+            "notification" -> {
+                if (hasNotificationListenerAccess()) {
+                    pendingSettings = null
+                    continueStartFlow()
+                } else {
+                    status.text = "媒体通知访问权限尚未开启。请开启后返回，再点击“授权并开始翻译”。"
+                }
+            }
         }
     }
 
     private fun beginStartFlow() {
+        if (SubtitleForegroundService.running) {
+            status.text = "SimulSub 已经在运行，无需重复授权。"
+            return
+        }
         val key = apiKeyInput.text?.toString()?.trim().orEmpty()
         if (key.isBlank()) {
             status.text = "请先填写 Gemini API Key"
@@ -188,15 +206,28 @@ class MainActivity : ComponentActivity() {
         }
         vault.save(key)
         if (!Settings.canDrawOverlays(this)) {
-            waitingForSettings = true
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            pendingSettings = "overlay"
             status.text = "请允许 SimulSub 显示悬浮字幕"
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return
         }
         if (!hasNotificationListenerAccess()) {
-            waitingForSettings = true
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            pendingSettings = "notification"
             status.text = "请允许 SimulSub 读取活动媒体会话"
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            return
+        }
+        continueStartFlow()
+    }
+
+    private fun continueStartFlow() {
+        if (SubtitleForegroundService.running) {
+            status.text = "SimulSub 已经在运行，无需重复授权。"
+            return
+        }
+        val key = apiKeyInput.text?.toString()?.trim().orEmpty()
+        if (key.isBlank()) {
+            status.text = "请先填写 Gemini API Key"
             return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
