@@ -171,6 +171,15 @@ class SubtitleForegroundService : Service() {
             }
         monitor = MediaSessionIdentityMonitor(this) { mediaKey ->
             Log.i(TAG, "Media identity changed media=${mediaKey?.value ?: "none"} hookActive=$hookMediaActive hookLastFrameAt=$lastHookAudioFrameAt playbackTimestamp=${compositeSource?.let { (it as? CompositePcmAudioSource)?.latestCaptureTimestampMs() }}")
+            // A non-TikTok MediaSession proves playback has moved away from the LIVE app.
+            // Clear a missed/stale LIVE hook state instead of letting it mask the new media.
+            if (hookMediaActive && mediaKey != null &&
+                !mediaKey.value.startsWith("$TIKTOK_PACKAGE:")
+            ) {
+                DiagnosticLogger.info(this, "MediaIdentity", "Leaving stale TikTok LIVE session for media=${mediaKey.value}")
+                hookMediaActive = false
+                activeBridge.stopMedia(listener)
+            }
             if (!hookMediaActive) {
                 val recentHookAudio = lastHookAudioFrameAt > 0L &&
                     SystemClock.elapsedRealtime() - lastHookAudioFrameAt <= AUTO_HOOK_IDLE_GAP_MS
@@ -219,13 +228,22 @@ class SubtitleForegroundService : Service() {
                     beginAutoHookVideoSession(recentHookFrame)
                 }
             }
-            if (mediaPrefs.getBoolean(PREF_HOOK_ACTIVE, false)) {
+            val hookEventAt = mediaPrefs.getLong(PREF_HOOK_EVENT_TIME, 0L)
+            val hookStateFresh = hookEventAt > 0L &&
+                System.currentTimeMillis() - hookEventAt in 0L..HOOK_EVENT_MAX_AGE_MS
+            if (mediaPrefs.getBoolean(PREF_HOOK_ACTIVE, false) && hookStateFresh) {
                 handleHookMediaEvent(
                     Intent(ACTION_HOOK_MEDIA_CHANGED)
-                        .putExtra(TikTokRoomEventReceiver.EXTRA_PACKAGE_NAME, "com.zhiliaoapp.musically")
+                        .putExtra(TikTokRoomEventReceiver.EXTRA_PACKAGE_NAME, TIKTOK_PACKAGE)
                         .putExtra(TikTokRoomEventReceiver.EXTRA_ROOM_ID, mediaPrefs.getString(PREF_HOOK_ROOM_ID, "room-1"))
                         .putExtra(TikTokRoomEventReceiver.EXTRA_ACTIVE, true)
                 )
+            } else if (mediaPrefs.getBoolean(PREF_HOOK_ACTIVE, false)) {
+                // Do not resurrect a stale LIVE room from SharedPreferences after the user has
+                // left it or restarted the app much later. Let current MediaSession identity win.
+                mediaPrefs.edit().putBoolean(PREF_HOOK_ACTIVE, false).apply()
+                DiagnosticLogger.info(this, "MediaIdentity", "Ignored stale persisted TikTok LIVE state ageMs=" +
+                    (if (hookEventAt > 0L) System.currentTimeMillis() - hookEventAt else -1L))
             }
         } catch (t: Throwable) {
             Log.e(TAG, "Unable to monitor Android media sessions", t)
@@ -416,6 +434,7 @@ class SubtitleForegroundService : Service() {
         private const val CHANNEL_ID = "simulsub_translation"
         private const val NOTIFICATION_ID = 4107
         private const val AUTO_HOOK_IDLE_GAP_MS = 7_000L
+        private const val HOOK_EVENT_MAX_AGE_MS = 15_000L
         private const val PREF_LAST_MEDIA_KEY = "last_media_key"
         private const val PREF_HOOK_ACTIVE = "hookLiveActive"
         private const val PREF_HOOK_ROOM_ID = "hookRoomId"
