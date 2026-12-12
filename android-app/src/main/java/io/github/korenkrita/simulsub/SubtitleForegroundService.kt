@@ -53,10 +53,26 @@ class SubtitleForegroundService : Service() {
     private val mediaPrefs by lazy { getSharedPreferences("media_identity", MODE_PRIVATE) }
     private var lastMediaKey: MediaKey? = null
     private var runtimeStarted = false
+    private val diagnosticHandler = Handler(Looper.getMainLooper())
+    private val diagnosticHeartbeat = object : Runnable {
+        override fun run() {
+            if (!runtimeStarted) return
+            val session = bridge?.activeSession()
+            val playbackAt = compositeSource?.latestCaptureTimestampMs() ?: 0L
+            val hookAt = hookAudioSource?.latestCaptureTimestampMs() ?: 0L
+            val hookAge = if (lastHookAudioFrameAt > 0L) SystemClock.elapsedRealtime() - lastHookAudioFrameAt else -1L
+            DiagnosticLogger.info(this@SubtitleForegroundService, "AudioHealth",
+                "Heartbeat runtime=" + runtimeStarted + " sessionActive=" + (session != null) +
+                    " media=" + (session?.mediaKey?.value ?: "none") + " playbackTimestamp=" + playbackAt +
+                    " hookTimestamp=" + hookAt + " hookFrameAgeMs=" + hookAge)
+            diagnosticHandler.postDelayed(this, 15_000L)
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                DiagnosticLogger.info(this, "Service", "Stop action received")
                 stopRuntime()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
@@ -80,10 +96,12 @@ class SubtitleForegroundService : Service() {
         val data = intent.getParcelableExtra<Intent>(EXTRA_PROJECTION_DATA)
         val key = intent.getStringExtra(EXTRA_API_KEY) ?: ApiKeyVault(this).read()
         if (data == null || key.isNullOrBlank()) {
+            DiagnosticLogger.error(this, "Service", "Startup aborted; projection data or API key missing")
             stopSelf()
             return
         }
         apiKey = key
+        DiagnosticLogger.info(this, "Service", "Runtime startup sdk=" + Build.VERSION.SDK_INT + " projectionDataPresent=true apiKeyPresent=true overlayAllowed=" + OverlayPermissionCompat.hasPermission(this))
         Log.i(TAG, "Runtime startup sdk=${Build.VERSION.SDK_INT} package=$packageName projectionResultCode=$resultCode projectionDataPresent=${data != null} apiKeyPresent=${!key.isNullOrBlank()} overlaySettings=${OverlayPermissionCompat.hasPermission(this)}")
         createNotificationChannel()
         startAsForeground()
@@ -91,6 +109,7 @@ class SubtitleForegroundService : Service() {
         projection = runCatching { manager.getMediaProjection(resultCode, data) }.getOrNull()
         val mediaProjection = projection
         if (mediaProjection == null) {
+            DiagnosticLogger.error(this, "MediaProjection", "getMediaProjection returned null")
             stopSelf()
             return
         }
@@ -114,7 +133,10 @@ class SubtitleForegroundService : Service() {
         bridge = PlaybackTranslationBridge(
             audioSource = source,
             engineFactory = LiveTranslationEngineFactory { Gemini4LiveTranslationEngine() },
-            onCaptureError = { message, error -> Log.e(TAG, message, error) },
+            onCaptureError = { message, error ->
+                Log.e(TAG, message, error)
+                DiagnosticLogger.error(this, "AudioCapture", message, error)
+            },
         )
         val activeBridge = bridge ?: return
         pairer = GeminiTranscriptPairer(SubtitleCoordinator()) {
@@ -131,9 +153,13 @@ class SubtitleForegroundService : Service() {
         }
         listener = createSessionListener()
         runCatching { activeBridge.startCapture() }
-            .onSuccess { Log.i(TAG, "Audio capture sources started; waiting for media identity") }
+            .onSuccess {
+                Log.i(TAG, "Audio capture sources started; waiting for media identity")
+                DiagnosticLogger.info(this, "AudioCapture", "Capture sources started; waiting for media identity")
+            }
             .onFailure {
                 Log.e(TAG, "Unable to start audio capture sources", it)
+                DiagnosticLogger.error(this, "AudioCapture", "Unable to start audio capture sources", it)
                 throw it
             }
         monitor = MediaSessionIdentityMonitor(this) { mediaKey ->
@@ -173,6 +199,9 @@ class SubtitleForegroundService : Service() {
             monitor?.start()
             runtimeStarted = true
             running = true
+            DiagnosticLogger.info(this, "Service", "Runtime started; 15-second health heartbeat enabled")
+            diagnosticHandler.removeCallbacks(diagnosticHeartbeat)
+            diagnosticHandler.post(diagnosticHeartbeat)
             // TikTok may already be playing while the service/socket is being initialized.
             // The first PCM callback can arrive before runtimeStarted; promote that recent stream now.
             if (!mediaPrefs.getBoolean(PREF_HOOK_ACTIVE, false)) {
@@ -269,6 +298,7 @@ class SubtitleForegroundService : Service() {
         }
 
         override fun onEngineEvent(event: GeminiLiveEvent) {
+            DiagnosticLogger.info(this@SubtitleForegroundService, "GeminiEvent", "Engine event type=" + event.javaClass.simpleName)
             applyEffects(pairer?.accept(event).orEmpty())
         }
 
@@ -332,6 +362,8 @@ class SubtitleForegroundService : Service() {
     private fun stopRuntime() {
         if (!runtimeStarted && bridge == null && projection == null) return
         running = false
+        diagnosticHandler.removeCallbacks(diagnosticHeartbeat)
+        DiagnosticLogger.info(this, "Service", "Runtime stopping")
         monitor?.stop()
         monitor = null
         hookMediaActive = false
@@ -347,6 +379,7 @@ class SubtitleForegroundService : Service() {
         projection = null
         listener = null
         runtimeStarted = false
+        DiagnosticLogger.info(this, "Service", "Runtime stopped")
     }
 
     override fun onDestroy() {
